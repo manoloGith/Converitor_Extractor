@@ -55,6 +55,28 @@ jobs:
           dist/Converitor/converitor-consola.exe analizar pruebas/pdf/factura_escaneado.pdf --salida comprobacion
           if ($LASTEXITCODE -ne 0) { exit 1 }
           if (-not (Select-String -Path comprobacion/texto.txt -Pattern "B12345674" -Quiet)) { exit 1 }
+      - name: Comprobar que la ventana se abre
+        if: runner.os == 'Windows'
+        run: |
+          $p = Start-Process dist/Converitor/Converitor.exe -ArgumentList (Resolve-Path dist/Converitor/ejemplos/factura_escaneado.pdf) -PassThru
+          Start-Sleep 12
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $zona = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $foto = New-Object System.Drawing.Bitmap $zona.Width, $zona.Height
+          [System.Drawing.Graphics]::FromImage($foto).CopyFromScreen($zona.Location, [System.Drawing.Point]::Empty, $zona.Size)
+          $foto.Save("$PWD/ventana.png")
+          if ($p.HasExited) { Write-Error "La ventana se ha cerrado con el codigo $($p.ExitCode)"; exit 1 }
+          if ($p.MainWindowTitle -notlike "factura_escaneado*") { Write-Error "Titulo inesperado: $($p.MainWindowTitle)"; exit 1 }
+          Stop-Process $p
+          # El paquete sale sin datos de estas pruebas.
+          Get-ChildItem dist/Converitor/datos -Exclude LEEME.txt | Remove-Item -Recurse
+      - name: Guardar la imagen de la ventana
+        if: runner.os == 'Windows' && !cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Ventana
+          path: ventana.png
+          if-no-files-found: ignore
       - name: Guardar el programa de Windows
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v7
