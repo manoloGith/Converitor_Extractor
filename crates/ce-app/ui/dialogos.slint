@@ -297,9 +297,9 @@ component AjustesVista inherits Marco {
 
 component Plantilla inherits Marco {
     titulo: "Guardar plantilla";
-    Parrafo { text: "Guarda la posición de los recuadros para sacar los mismos datos de otros documentos iguales. Si ya existe una con ese nombre, se sustituye."; }
+    Parrafo { text: "Guarda la posición de los recuadros para sacar los mismos datos de otros documentos iguales. Si ya existe una con ese nombre, se sustituye. También guarda algunas palabras del impreso para reconocerlo: tenlo en cuenta si la compartes."; }
     nombre := LineEdit {
-        text: Programa.plantillas.length > 0 && Programa.plantilla != Programa.plantillas[0] ? Programa.plantilla : "";
+        text: Programa.plantilla-activa > 0 ? Programa.plantillas[Programa.plantilla-activa] : "";
         placeholder-text: "Por ejemplo, Factura de la luz";
         init => { self.focus(); }
         accepted(t) => { if t != "" { root.cerrar(); Programa.guardar-plantilla(t); } }

@@ -2,6 +2,7 @@
 //!
 //! Hace una cosa cada vez, a propósito: así nunca gasta más CPU que la configurada.
 
+use ce_campos::{Plantilla, Registro};
 use ce_modelo::{Bloque, Documento, Enderezado, Pagina, Rect, TipoBloque};
 use ce_nucleo::{Aprendido, Config, ErrorNucleo, Nucleo, Opciones, PaginaPreparada};
 use std::collections::VecDeque;
@@ -40,6 +41,8 @@ pub enum Tarea {
     Configurar(Config),
     Reconocer { apertura: u64, origen: Origen, paginas: Vec<u32> },
     LeerZona { apertura: u64, origen: Origen, zona: Zona },
+    /// Saca los campos y vuelve a mirar en la imagen los vacíos y los dudosos.
+    Campos { apertura: u64, turno: u64, origen: Origen, datos: Box<(Documento, Plantilla)> },
     Aprender(Box<(Documento, Documento)>),
 }
 
@@ -48,6 +51,7 @@ pub enum Aviso {
     Pagina { apertura: u64, pagina: Box<Pagina> },
     ReconocidoTodo { apertura: u64, cancelado: bool },
     Zona { apertura: u64, zona: Zona, bloque: Box<Bloque> },
+    Campos { apertura: u64, turno: u64, registro: Box<Registro> },
     Aprendido(Aprendido),
     Error(String),
 }
@@ -115,6 +119,10 @@ impl Taller {
                 Tarea::LeerZona { apertura, origen, zona } => self.leer_zona(&origen, &zona).map(|bloque| {
                     (self.avisar)(Aviso::Zona { apertura, zona, bloque: Box::new(bloque) });
                 }),
+                Tarea::Campos { apertura, turno, origen, datos } => self.nucleo().map(|_| {
+                    let registro = self.sacar_campos(&origen, &datos.0, &datos.1);
+                    (self.avisar)(Aviso::Campos { apertura, turno, registro: Box::new(registro) });
+                }),
                 Tarea::Aprender(par) => self.nucleo().and_then(|n| n.aprender(&par.0, &par.1)).map(|a| {
                     (self.avisar)(Aviso::Aprendido(a));
                 }),
@@ -148,6 +156,13 @@ impl Taller {
         let cancelado = self.cancelar.swap(false, Ordering::Relaxed);
         (self.avisar)(Aviso::ReconocidoTodo { apertura, cancelado });
         Ok(())
+    }
+
+    fn sacar_campos(&mut self, origen: &Origen, doc: &Documento, plantilla: &Plantilla) -> Registro {
+        plantilla.extraer_con(doc, &mut |p, caja| {
+            let zona = Zona { pagina: p.numero, giro: p.enderezado, caja, tipo: TipoBloque::Parrafo, bloque: None };
+            Some(self.leer_zona(origen, &zona).ok()?.lineas)
+        })
     }
 
     fn leer_zona(&mut self, origen: &Origen, zona: &Zona) -> Result<Bloque, ErrorNucleo> {

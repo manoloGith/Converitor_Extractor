@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 ce-aprendizaje.workspace = true
+ce-campos.workspace = true
 ce-edicion.workspace = true
 ce-modelo.workspace = true
 ce-nucleo.workspace = true

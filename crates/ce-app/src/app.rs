@@ -4,12 +4,14 @@
 //! `invoke_from_event_loop` y nunca tocan nada de aquí.
 
 use crate::ajustes::Guardados;
+use crate::campos::{self, Campos};
 use crate::lienzo::{Escena, Hecho, Lienzo};
 use crate::tareas::{self, Aviso, Obrero, Origen, Tarea, Zona};
 use crate::visor::{self, Peticion, Vista};
 use crate::vista::{self, Eleccion, TIPOS, modelo, plural};
 use crate::{Ajustes, BloqueVista, Dialogo, Duda, Marco, Miniatura, Programa, Ventana};
 use ce_aprendizaje::Perfil;
+use ce_campos::Campo;
 use ce_edicion::{CambioTabla, Editor, Sitio};
 use ce_modelo::{Documento, Enderezado, Pagina, Rect, TipoBloque, VERSION_FORMATO};
 use ce_nucleo::pdf::ErrorPdf;
@@ -41,9 +43,10 @@ enum Siguiente {
 }
 
 /// Acción que espera un «Seguir».
-enum Confirmacion {
+pub enum Confirmacion {
     ReconocerPagina,
     BorrarPlantilla,
+    CambiarPlantilla(Option<usize>),
 }
 
 /// Archivo de proyecto: lo reconocido y corregido, para seguir otro día.
@@ -52,6 +55,8 @@ struct Proyecto {
     version: u32,
     pdf: PathBuf,
     editor: Editor,
+    #[serde(default)]
+    campos: Vec<Campo>,
 }
 
 pub struct App {
@@ -64,7 +69,7 @@ pub struct App {
     pub origen: Origen,
     proyecto: Option<PathBuf>,
     /// Trabajo de un proyecto que espera a que se abra su PDF.
-    por_cargar: Option<Editor>,
+    por_cargar: Option<(Editor, Vec<Campo>)>,
     pub sin_guardar: bool,
     abierto: bool,
     tamanos: Vec<(f32, f32)>,
@@ -83,6 +88,7 @@ pub struct App {
     repaso: Option<(Perfil, usize, i32)>,
     siguiente: Option<Siguiente>,
     confirmacion: Option<Confirmacion>,
+    pub campos: Campos,
 }
 
 thread_local! {
@@ -127,7 +133,7 @@ pub fn preparar(ventana: &Ventana) {
     p.set_bloques(ModelRc::from(bloques.clone()));
     p.set_version(env!("CARGO_PKG_VERSION").into());
     p.set_carpeta_datos(rutas::datos().unwrap_or_default().display().to_string().into());
-    let app = App {
+    let mut app = App {
         ventana: ventana.as_weak(),
         visor,
         obrero,
@@ -152,11 +158,14 @@ pub fn preparar(ventana: &Ventana) {
         repaso: None,
         siguiente: None,
         confirmacion: None,
+        campos: Campos::default(),
         ajustes,
     };
     app.mostrar_ajustes();
+    app.conectar_campos();
     APP.with(|a| *a.borrow_mut() = Some(app));
     conectar(ventana);
+    campos::preparar(ventana);
 }
 
 /// Al cerrar: enseña a la IA lo corregido y espera a que se guarde.
@@ -388,8 +397,8 @@ impl App {
         (self.proyecto, self.por_cargar) = (None, None);
         let pdf = if es_proyecto {
             match cargar_proyecto(&ruta) {
-                Ok((pdf, editor)) => {
-                    (self.proyecto, self.por_cargar) = (Some(ruta), Some(editor));
+                Ok((pdf, editor, campos)) => {
+                    (self.proyecto, self.por_cargar) = (Some(ruta), Some((editor, campos)));
                     pdf
                 }
                 Err(e) => return self.decir_error(e),
@@ -424,7 +433,8 @@ impl App {
         self.sin_guardar = false;
         self.pendiente = None;
         self.eleccion = Eleccion::default();
-        self.editor = self.por_cargar.take().unwrap_or_else(|| Editor::nuevo(documento_vacio(&self.origen.ruta)));
+        let (editor, campos) = self.por_cargar.take().unwrap_or_else(|| (Editor::nuevo(documento_vacio(&self.origen.ruta)), Vec::new()));
+        self.editor = editor;
         let hojas: Vec<Miniatura> = (1..=self.tamanos.len() as u32).map(|n| self.miniatura(n, Image::default(), false)).collect();
         self.miniaturas.set_vec(hojas);
         let nombre = self.origen.ruta.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -434,7 +444,7 @@ impl App {
             p.set_titulo(format!("{nombre} - Converitor").into());
             p.set_imagen(Image::default());
         });
-        self.nuevo_documento_campos();
+        self.nuevo_documento_campos(campos);
         self.mostrar_pagina();
         let paginas = plural(self.tamanos.len(), "página", "páginas");
         self.decir(if self.editor.documento().paginas.is_empty() {
@@ -447,7 +457,7 @@ impl App {
     fn guardar(&mut self, despues: Option<Siguiente>) {
         self.volcar();
         let Some(ruta) = self.proyecto.clone() else { return guardar_como(despues) };
-        let proyecto = Proyecto { version: 1, pdf: self.origen.ruta.clone(), editor: self.editor.clone() };
+        let proyecto = Proyecto { version: 1, pdf: self.origen.ruta.clone(), editor: self.editor.clone(), campos: self.campos_del_proyecto() };
         let resultado = serde_json::to_string(&proyecto).map_err(std::io::Error::from).and_then(|t| {
             // Se escribe aparte: un corte a mitad no estropea el proyecto anterior.
             let temporal = ruta.with_extension("parte");
@@ -580,6 +590,7 @@ impl App {
                 plural(a.palabras, "palabra corregida", "palabras corregidas"),
                 plural(a.tipos, "cambio de tipo", "cambios de tipo")
             )),
+            Aviso::Campos { apertura, turno, registro } if apertura == self.apertura => self.campos_leidos(turno, *registro),
             Aviso::Error(e) => {
                 self.poner_ocupado(false);
                 if let Some(n) = self.en_curso.take() {
@@ -771,6 +782,10 @@ impl App {
             p.set_panel(n);
             p.set_dibujar(false);
         });
+        if n == 1 {
+            // El texto puede haber cambiado desde la última vez.
+            self.releer_campos();
+        }
         self.refrescar();
     }
 
@@ -816,7 +831,7 @@ impl App {
         self.decir("Deteniendo en cuanto acabe la página actual…");
     }
 
-    fn pedir_confirmacion(&mut self, c: Confirmacion, texto: &str) {
+    pub fn pedir_confirmacion(&mut self, c: Confirmacion, texto: &str) {
         self.confirmacion = Some(c);
         self.con_ventana(|p| {
             p.set_mensaje_dialogo(texto.into());
@@ -831,6 +846,7 @@ impl App {
                 self.reconocer(vec![self.pagina]);
             }
             Some(Confirmacion::BorrarPlantilla) => self.borrar_plantilla(),
+            Some(Confirmacion::CambiarPlantilla(i)) => self.poner_plantilla(i),
             None => {}
         }
     }
@@ -1157,7 +1173,7 @@ impl App {
     }
 }
 
-fn cargar_proyecto(ruta: &Path) -> Result<(PathBuf, Editor), String> {
+fn cargar_proyecto(ruta: &Path) -> Result<(PathBuf, Editor, Vec<Campo>), String> {
     let texto = std::fs::read_to_string(ruta).map_err(|e| format!("No se ha podido abrir {}: {e}", ruta.display()))?;
     let p: Proyecto = serde_json::from_str(&texto).map_err(|_| "El archivo no es un proyecto de Converitor o está dañado.".to_string())?;
     if p.version != 1 || p.editor.documento().version_formato != VERSION_FORMATO {
@@ -1167,7 +1183,16 @@ fn cargar_proyecto(ruta: &Path) -> Result<(PathBuf, Editor), String> {
     let nombre = p.editor.documento().archivo.clone();
     let al_lado = ruta.with_file_name(nombre);
     let pdf = if p.pdf.is_file() { p.pdf } else { al_lado };
-    if pdf.is_file() { Ok((pdf, p.editor)) } else { Err(format!("No se encuentra el PDF del proyecto. Ponlo en {}", pdf.display())) }
+    if pdf.is_file() { Ok((pdf, p.editor, p.campos)) } else { Err(format!("No se encuentra el PDF del proyecto. Ponlo en {}", pdf.display())) }
+}
+
+/// Explica por qué no se ha podido escribir un archivo.
+pub fn error_al_guardar(e: &std::io::Error, ruta: &Path) -> String {
+    // En Windows, un archivo abierto en Word o Excel da el error 32.
+    if e.kind() == std::io::ErrorKind::PermissionDenied || (cfg!(windows) && e.raw_os_error() == Some(32)) {
+        return format!("No se ha podido escribir {}. Si lo tienes abierto en otro programa, ciérralo y prueba otra vez.", ruta.display());
+    }
+    format!("No se ha podido guardar {}: {e}", ruta.display())
 }
 
 /// Zona de la página que se enseña al repasar una palabra: su renglón, centrado en ella.

@@ -869,6 +869,7 @@ name = "ce-app"
 version = "0.1.0"
 dependencies = [
  "ce-aprendizaje",
+ "ce-campos",
  "ce-edicion",
  "ce-modelo",
  "ce-nucleo",

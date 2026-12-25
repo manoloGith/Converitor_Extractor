@@ -135,7 +135,7 @@ export global Programa {
 
     // Campos
     in property <[CampoVista]> campos;
-    in property <string> plantilla;
+    in-out property <int> plantilla-activa;
     in property <[string]> plantillas;
     in property <string> ajuste-plantilla;
     in property <[string]> tipos-campo;
@@ -209,7 +209,6 @@ export global Programa {
     callback guardar-plantilla(string);
     callback cargar-plantilla(int);
     callback borrar-plantilla();
-    callback leer-campos();
     callback exportar-campos();
 
     callback guardar-ajustes();

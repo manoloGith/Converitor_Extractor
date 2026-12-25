@@ -14,7 +14,7 @@ export component PanelCampos inherits Rectangle {
                 ComboBox {
                     horizontal-stretch: 1;
                     model: Programa.plantillas;
-                    current-value: Programa.plantilla;
+                    current-index <=> Programa.plantilla-activa;
                     enabled: Programa.abierto && !Programa.ocupado;
                     selected => { Programa.cargar-plantilla(self.current-index); }
                 }
@@ -27,7 +27,7 @@ export component PanelCampos inherits Rectangle {
                 BotonIcono {
                     icono: @image-url("iconos/borrar.svg");
                     texto: "Borrar esta plantilla";
-                    activo: Programa.plantillas.length > 1 && Programa.plantilla != Programa.plantillas[0];
+                    activo: Programa.plantilla-activa > 0;
                     pulsado => { Programa.borrar-plantilla(); }
                 }
             }
