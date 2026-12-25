@@ -35,6 +35,9 @@ jobs:
         with:
           path: runtime
           key: runtime-${{ matrix.sistema }}-${{ hashFiles('crates/ce-cli/src/preparar.rs') }}
+      - name: Instalar lo que necesita la ventana en Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev
       - name: Compilar
         run: cargo build --release --locked --all-targets
       - name: Pruebas rápidas

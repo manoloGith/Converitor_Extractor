@@ -75,12 +75,22 @@ fn escapar(t: &str, salida: &mut String) {
     }
 }
 
+/// El renglón siguiente continúa la frase: su primera palabra ya no cabía en este.
+fn sigue(l: &Linea, siguiente: &Linea, derecha: f32) -> bool {
+    siguiente.palabras.first().is_some_and(|w| l.caja.derecha() + w.caja.ancho + 0.2 * l.caja.alto > derecha)
+}
+
 /// Texto con las palabras señaladas en otro color y subrayadas.
-pub fn con_marcas(lineas: &[Linea], negrita: bool, marcar: impl Fn(usize, usize) -> bool) -> StyledText {
+///
+/// En un párrafo que llega hasta `derecha`, los renglones van seguidos para que
+/// se ajusten al ancho del panel.
+fn con_marcas(lineas: &[Linea], negrita: bool, derecha: Option<f32>, marcar: impl Fn(usize, usize) -> bool) -> StyledText {
     let mut md = String::new();
     for (i, l) in lineas.iter().enumerate() {
         if i > 0 {
-            md.push_str("\\\n");
+            let seguido = derecha.is_some_and(|d| sigue(&lineas[i - 1], l, d));
+            let guion = md.ends_with('-');
+            md.push_str(if !seguido { "\\\n" } else if guion { "" } else { " " });
         }
         for (j, w) in l.palabras.iter().enumerate() {
             if j > 0 {
@@ -99,11 +109,11 @@ pub fn con_marcas(lineas: &[Linea], negrita: bool, marcar: impl Fn(usize, usize)
 }
 
 pub fn contexto(l: &Linea, palabra: usize) -> StyledText {
-    con_marcas(std::slice::from_ref(l), false, |_, j| j == palabra)
+    con_marcas(std::slice::from_ref(l), false, None, |_, j| j == palabra)
 }
 
-fn con_dudas(lineas: &[Linea], negrita: bool) -> StyledText {
-    con_marcas(lineas, negrita, |i, j| es_dudosa(&lineas[i].palabras[j]))
+fn con_dudas(lineas: &[Linea], negrita: bool, derecha: Option<f32>) -> StyledText {
+    con_marcas(lineas, negrita, derecha, |i, j| es_dudosa(&lineas[i].palabras[j]))
 }
 
 /// Lo que está elegido en la página.
@@ -125,6 +135,7 @@ pub fn bloque(b: &Bloque, eleccion: &Eleccion, ancho_panel: f32) -> BloqueVista 
     let tipo = numero_de_tipo(b.tipo);
     let elegido = eleccion.bloque.as_deref() == Some(&b.id);
     let (celdas, alto_tabla) = celdas(b, eleccion.celda.filter(|_| elegido), ancho_panel - 45.0);
+    let seguido = matches!(b.tipo, TipoBloque::Titulo | TipoBloque::Parrafo | TipoBloque::NotaPie | TipoBloque::Leyenda);
     BloqueVista {
         id: b.id.as_str().into(),
         tipo,
@@ -132,7 +143,7 @@ pub fn bloque(b: &Bloque, eleccion: &Eleccion, ancho_panel: f32) -> BloqueVista 
         nivel: b.nivel.unwrap_or(2).into(),
         alineacion: numero_de_alineacion(b.alineacion),
         texto: texto_editable(&b.lineas).into(),
-        vista: con_dudas(&b.lineas, b.tipo == TipoBloque::Titulo),
+        vista: con_dudas(&b.lineas, b.tipo == TipoBloque::Titulo, seguido.then(|| b.caja.derecha())),
         elegido,
         alto_tabla,
         celdas: modelo(celdas),
@@ -143,7 +154,7 @@ pub fn bloque(b: &Bloque, eleccion: &Eleccion, ancho_panel: f32) -> BloqueVista 
 fn celdas(b: &Bloque, elegida: Option<usize>, ancho: f32) -> (Vec<CeldaVista>, f32) {
     let Some(t) = &b.tabla else { return (Vec::new(), 0.0) };
     let total: f32 = t.anchos.iter().sum::<f32>().max(1.0);
-    // Cada columna, en proporción a la original, pero sin partir sus palabras si caben.
+    // A cada columna, el ancho de su palabra más larga; lo que sobra, en proporción a la original.
     let mut palabra = vec![1usize; t.anchos.len()];
     for c in t.celdas.iter().filter(|c| c.columnas_unidas == 1) {
         let larga = c.lineas.iter().flat_map(|l| &l.palabras).map(|w| w.texto.chars().count()).max().unwrap_or(1);
@@ -151,8 +162,9 @@ fn celdas(b: &Bloque, elegida: Option<usize>, ancho: f32) -> (Vec<CeldaVista>, f
             *n = (*n).max(larga);
         }
     }
-    let partes: Vec<f32> =
-        t.anchos.iter().zip(palabra).map(|(a, n)| (a / total).max((n as f32 * 7.5 + 12.0) / ancho.max(100.0))).collect();
+    let minimos: Vec<f32> = palabra.iter().map(|&n| (n as f32 * 7.5 + 12.0) / ancho.max(100.0)).collect();
+    let sobra = (1.0 - minimos.iter().sum::<f32>()).max(0.0);
+    let partes: Vec<f32> = t.anchos.iter().zip(minimos).map(|(a, m)| m + sobra * a / total).collect();
     let suma: f32 = partes.iter().sum();
     let x: Vec<f32> = std::iter::once(0.0)
         .chain(partes.iter().scan(0.0, |s, p| {
@@ -191,7 +203,7 @@ fn celdas(b: &Bloque, elegida: Option<usize>, ancho: f32) -> (Vec<CeldaVista>, f
             y: y(c.fila),
             alto: y(c.fila + c.filas_unidas) - y(c.fila),
             texto: texto.into(),
-            vista: con_dudas(&c.lineas, false),
+            vista: con_dudas(&c.lineas, false, None),
             elegida: elegida == Some(i),
             alineacion: numero_de_alineacion(c.alineacion),
         })
@@ -224,8 +236,8 @@ mod pruebas {
         escapar(raros, &mut md);
         assert!(StyledText::from_markdown(&md).is_ok());
         // Si el Markdown no se entendiera, saldría como texto plano y sería igual a este.
-        assert_ne!(con_marcas(&[l.clone(), l.clone()], true, |_, _| true), StyledText::from_plain_text(&format!("{raros}\n{raros}")));
-        let sin = con_marcas(std::slice::from_ref(&l), false, |_, _| false);
+        assert_ne!(con_marcas(&[l.clone(), l.clone()], true, None, |_, _| true), StyledText::from_plain_text(&format!("{raros}\n{raros}")));
+        let sin = con_marcas(std::slice::from_ref(&l), false, None, |_, _| false);
         assert_eq!(format!("{sin:?}").contains("**"), false);
     }
 

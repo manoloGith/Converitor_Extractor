@@ -75,8 +75,10 @@ pub struct Lote {
     formatos: Vec<Formato>,
     resaltar: bool,
     forzar_ocr: bool,
-    /// Si hay varias, en cada PDF se usa la que más se parece. Vacío para no sacar campos.
+    /// Vacío para no sacar campos.
     plantillas: Vec<Plantilla>,
+    /// En cada PDF se usa la que más se parece, si alguna se parece.
+    automatica: bool,
     varios: bool,
 }
 
@@ -136,7 +138,8 @@ impl Taller {
                 }
                 Err(Fallo::Otro(e)) => {
                     mal += 1;
-                    (3, e)
+                    // Cada archivo ocupa un renglón de la lista.
+                    (3, e.replace('\n', " "))
                 }
             };
             (self.avisar)(Aviso::EnLote { fila, estado, detalle });
@@ -177,10 +180,7 @@ impl Taller {
             }
         }
         if !lote.plantillas.is_empty() {
-            let elegida = match &lote.plantillas[..] {
-                [unica] => Some(unica),
-                varias => elegir(varias, &doc).map(|(p, _)| p),
-            };
+            let elegida = if lote.automatica { elegir(&lote.plantillas, &doc).map(|(p, _)| p) } else { lote.plantillas.first() };
             match elegida {
                 None => notas.push("no se parece a ninguna plantilla".into()),
                 Some(p) => {
@@ -395,6 +395,7 @@ impl App {
             resaltar: self.ajustes.resaltar,
             forzar_ocr: self.ajustes.forzar_ocr,
             plantillas,
+            automatica: p.plantilla < 1,
             varios: p.varios,
         };
         self.poner_ocupado(true);

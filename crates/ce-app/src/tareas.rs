@@ -10,8 +10,12 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
+use std::time::Duration;
+
+/// Tiempo sin trabajo tras el que se libera la memoria de los modelos.
+const REPOSO: Duration = Duration::from_secs(60);
 
 /// El PDF con el que se trabaja.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -78,6 +82,18 @@ impl Obrero {
     }
 }
 
+/// En Linux, lo liberado se queda en el proceso si no se pide que vuelva al sistema.
+fn devolver_memoria() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(margen: usize) -> i32;
+        }
+        // SAFETY: es una función de glibc sin condiciones de uso.
+        unsafe { malloc_trim(0) };
+    }
+}
+
 pub fn arrancar(config: Config, avisar: impl Fn(Aviso) + Send + 'static) -> Obrero {
     let (enviar, receptor) = channel();
     let cancelar = Arc::new(AtomicBool::new(false));
@@ -103,8 +119,21 @@ pub struct Taller {
 
 impl Taller {
     fn trabajar(mut self) {
-        while let Some(tarea) = self.cola.pop_front().or_else(|| self.receptor.recv().ok()) {
-            self.hacer(tarea);
+        loop {
+            if let Some(tarea) = self.cola.pop_front() {
+                self.hacer(tarea);
+                continue;
+            }
+            match self.receptor.recv_timeout(REPOSO) {
+                Ok(tarea) => self.hacer(tarea),
+                // Sin nada que hacer se sueltan los modelos, que ocupan casi toda la memoria.
+                Err(RecvTimeoutError::Timeout) if self.nucleo.is_some() => {
+                    (self.nucleo, self.preparada) = (None, None);
+                    devolver_memoria();
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
         }
     }
 

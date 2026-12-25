@@ -16,12 +16,18 @@ pub enum ErrorPdf {
     Contrasena,
     #[error("no se pudo leer el PDF: {0}")]
     Lectura(String),
+    #[error("el archivo está dañado o no es un PDF")]
+    Danado,
     #[error("la página {0} no existe")]
     PaginaInexistente(u32),
 }
 
 fn lectura(e: PdfiumError) -> ErrorPdf {
-    ErrorPdf::Lectura(e.to_string())
+    ErrorPdf::Lectura(match e {
+        PdfiumError::IoError(e) if e.kind() == std::io::ErrorKind::NotFound => "el archivo no existe".into(),
+        PdfiumError::IoError(e) => e.to_string(),
+        e => e.to_string(),
+    })
 }
 
 /// Acceso a Pdfium. Basta con crear uno por programa.
@@ -68,6 +74,7 @@ impl LectorPdf {
     pub fn abrir(&self, ruta: impl AsRef<Path>, contrasena: Option<&str>) -> Result<ArchivoPdf<'_>, ErrorPdf> {
         let doc = self.pdfium.load_pdf_from_file(ruta.as_ref(), contrasena).map_err(|e| match e {
             PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => ErrorPdf::Contrasena,
+            PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::FormatError) => ErrorPdf::Danado,
             e => lectura(e),
         })?;
         Ok(ArchivoPdf { doc })

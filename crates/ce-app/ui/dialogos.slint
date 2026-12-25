@@ -6,12 +6,15 @@ component Marco inherits Rectangle {
     in property <string> titulo;
     in property <length> ancho: 460px;
     in property <bool> cerrable: true;
+    /// El teclado va a su cuadro de texto al abrirse.
+    in property <bool> con-texto;
     callback cerrar();
     cerrar => { Programa.dialogo = Dialogo.ninguno; }
     background: #00000066;
     TouchArea { scroll-event(e) => { accept } }
     teclas := FocusScope {
-        init => { self.focus(); }
+        // Se crea después de su contenido: no debe quitarle el teclado.
+        init => { if !root.con-texto { self.focus(); } }
         key-pressed(e) => {
             if e.text == Key.Escape && root.cerrable {
                 root.cerrar();
@@ -50,6 +53,7 @@ component Botones inherits HorizontalLayout {
 
 component Contrasena inherits Marco {
     titulo: "PDF protegido";
+    con-texto: true;
     Parrafo { text: Programa.mensaje-dialogo; }
     clave := LineEdit {
         input-type: password;
@@ -65,6 +69,7 @@ component Contrasena inherits Marco {
 
 component Repaso inherits Marco {
     titulo: "Repasar palabras dudosas";
+    con-texto: true;
     ancho: 640px;
     property <int> turno: Programa.duda.turno;
     changed turno => {
@@ -304,6 +309,7 @@ component AjustesVista inherits Marco {
 
 component Plantilla inherits Marco {
     titulo: "Guardar plantilla";
+    con-texto: true;
     Parrafo { text: "Guarda la posición de los recuadros para sacar los mismos datos de otros documentos iguales. Si ya existe una con ese nombre, se sustituye. También guarda algunas palabras del impreso para reconocerlo: tenlo en cuenta si la compartes."; }
     nombre := LineEdit {
         text: Programa.plantilla-activa > 0 ? Programa.plantillas[Programa.plantilla-activa] : "";

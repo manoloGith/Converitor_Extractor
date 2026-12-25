@@ -45,6 +45,17 @@ component TextoEditable inherits Rectangle {
                 if !self.has-focus { Programa.volcar-texto(); }
             }
             key-pressed(e) => {
+                // Sin nada escrito aquí, deshacer se refiere al documento.
+                if e.modifiers.control && self.text == root.texto {
+                    if !e.modifiers.shift && (e.text == "z" || e.text == "Z") {
+                        Programa.deshacer();
+                        return accept;
+                    }
+                    if e.text == "y" || e.text == "Y" || e.text == "z" || e.text == "Z" {
+                        Programa.rehacer();
+                        return accept;
+                    }
+                }
                 if e.text == Key.Escape {
                     Programa.volcar-texto();
                     self.clear-focus();

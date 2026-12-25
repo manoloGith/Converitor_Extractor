@@ -5,25 +5,51 @@ estructura: títulos, párrafos, listas, tablas, imágenes, sellos, encabezados,
 pies y notas. Funciona en local, en Windows (y Linux), sin Office y sin enviar
 nada a internet.
 
-Está escrito en Rust y dividido en librerías que se pueden usar en otros
-programas. Ahora mismo está hecho el **núcleo**, con un programa de consola para
-probarlo. El plan completo está en [docs/INDICE.md](docs/INDICE.md).
+Tiene una aplicación de ventanas, un programa de consola y librerías de Rust que
+se pueden usar en otros programas. El diseño y sus límites están en
+[docs/INDICE.md](docs/INDICE.md).
 
-## Probarlo
+## La aplicación
+
+Es portable: se extrae la carpeta donde se quiera y se abre `Converitor.exe`. No
+hay que instalar nada. Hace falta Windows 10 u 11 de 64 bits.
+
+1. **Abre un PDF** o arrástralo a la ventana y pulsa «Reconocer».
+2. **Corrige.** Al pulsar un bloque se puede escribir su texto o cambiar su tipo.
+   Los recuadros se mueven y se estiran con el ratón, y con «Dibujar zona» se lee
+   una zona nueva. «Repasar» enseña una a una las palabras dudosas con su imagen.
+   Las correcciones enseñan a la IA.
+3. **Exporta** a PDF con texto, PDF/A, Word o Excel.
+4. **Saca datos.** En «Campos», dibuja un recuadro sobre cada dato y guárdalos
+   como plantilla. En los documentos iguales se colocan solos.
+5. **Convierte carpetas enteras** con «Carpeta», también sacando sus datos a un
+   solo Excel.
+
+Los ajustes, las plantillas y lo aprendido se guardan en la carpeta `datos`, junto
+al programa. Si esa carpeta no existe, en `%LOCALAPPDATA%\Converitor`.
+
+## Compilarlo
 
 Hace falta [Rust](https://rustup.rs) 1.95 o posterior. En Windows, su
-instalador ofrece también las herramientas de C++ de Microsoft que necesita.
+instalador ofrece también las herramientas de C++ de Microsoft que necesita. En
+Linux, la ventana necesita `libfontconfig-dev`.
 
 ```
 cargo build --release
 target\release\converitor preparar
-target\release\converitor analizar documento.pdf
+target\release\converitor-app
 ```
 
 `preparar` descarga una sola vez las bibliotecas y los modelos (unos 210 MB) en
 la carpeta `runtime`, y comprueba que son los correctos. Es lo único que usa
-internet. Para llevar el programa a otro equipo, copia el `.exe` junto a esa
-carpeta.
+internet. Con Python, `python herramientas/empaquetar.py` prepara en `dist` la
+carpeta portable de Windows.
+
+## El programa de consola
+
+```
+converitor analizar documento.pdf
+```
 
 `analizar` crea una carpeta con el nombre del PDF:
 
@@ -55,8 +81,7 @@ converitor extraer carpeta-de-facturas --plantilla facturas.json --salida datos.
 ```
 
 Cada zona es `página:x,y,ancho,alto[:nombre[:tipo]]`, en puntos desde la esquina
-superior izquierda. La aplicación de ventanas las dibujará con el ratón. Sin
-`--zona`, busca los datos habituales: fechas, NIF, IBAN, totales, teléfonos,
+superior izquierda. En la aplicación se dibujan con el ratón. Sin `--zona`, busca los datos habituales: fechas, NIF, IBAN, totales, teléfonos,
 correos y número de factura.
 
 - Los tipos son `texto`, `numero`, `importe`, `fecha`, `nif`, `iban`, `telefono`,
@@ -73,7 +98,7 @@ cuenta antes de compartirla si la muestra tiene datos personales.
 
 El núcleo lleva una IA pequeña que corrige los errores del OCR. Viene entrenada
 con palabras revisadas a mano de PDF escaneados reales, y sigue aprendiendo de
-tus correcciones:
+tus correcciones. En la aplicación basta con corregir; desde la consola:
 
 1. Analiza un PDF.
 2. Copia `documento.json`, corrige en la copia los campos `texto` o `tipo`, y
@@ -84,8 +109,6 @@ Aprende al momento, sin tarjeta gráfica. Lo tuyo se guarda en
 `%LOCALAPPDATA%\Converitor\aprendizaje.json` y no sale del equipo. Cuando cambia
 una palabra, conserva la lectura original en `texto_ocr`. Nunca cambia una
 palabra que lleve cifras: un importe o un NIF los tiene que decidir una persona.
-
-La aplicación de ventanas hará estas correcciones con el ratón.
 
 ## Usarlo desde otro programa
 
@@ -118,6 +141,9 @@ for bloque in doc.paginas.iter().flat_map(|p| &p.bloques) {
 | `ce-aprendizaje` | Corrige y aprende |
 | `ce-nucleo` | Une todo lo anterior |
 | `ce-campos` | Saca datos de zonas marcadas, con plantillas, y los guarda en Excel, CSV o JSON. Solo depende de `ce-modelo` |
+| `ce-exportar` | Escribe PDF con texto, PDF/A, Word y Excel |
+| `ce-edicion` | Corrige el documento: texto, tipos, orden y tablas, con deshacer |
+| `ce-app` | La aplicación de ventanas |
 | `ce-cli` | El programa de consola |
 
 Las coordenadas van en puntos (1/72 de pulgada) desde la esquina superior
@@ -135,6 +161,10 @@ haber ejecutado antes `converitor preparar`. Los documentos son inventados. La
 lista de 1000 PDF reales y el programa para descargarlos están en
 [`corpus`](corpus/README.md).
 
+## Licencia
+
+[MIT](LICENSE), salvo el vocabulario de `ce-aprendizaje`, que es CC BY-SA 4.0.
+
 ## Componentes de terceros
 
 | Componente | Licencia |
@@ -143,3 +173,4 @@ lista de 1000 PDF reales y el programa para descargarlos están en
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) | MIT |
 | Modelos de [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), convertidos por [oar-ocr](https://github.com/GreatV/oar-ocr) | Apache 2.0 |
 | Vocabulario de [wordfreq](https://github.com/rspeer/wordfreq) | [CC BY-SA 4.0](crates/ce-aprendizaje/datos/LICENCIA.md) |
+| [Slint](https://slint.dev) | [Royalty-free 2.0](https://slint.dev/terms-and-conditions) |

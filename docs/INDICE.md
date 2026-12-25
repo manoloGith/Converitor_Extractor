@@ -10,9 +10,9 @@ y no hace falta terminar todos para empezar a usarlo.
 | Paso | Resultado | Estado |
 | --- | --- | --- |
 | 1 | Núcleo: OCR, estructura y aprendizaje | Hecho |
-| 2 | Exportar a PDF con texto, Word y Excel | Pendiente |
+| 2 | Exportar a PDF con texto, Word y Excel | Hecho |
 | 3 | Extraer campos | Hecho |
-| 4 | Aplicación de ventanas con Slint | Pendiente |
+| 4 | Aplicación de ventanas con Slint | Hecho |
 
 ## 1. Núcleo
 
@@ -92,13 +92,33 @@ tienen texto suficiente y no confunde ninguna con otra.
 
 ## 4. Aplicación
 
-- Slint, con el estilo de FineReader: páginas a la izquierda, imagen original en
-  el centro y resultado a la derecha.
-- Dibujar, mover y cambiar el tipo de los bloques con el ratón.
-- Repaso rápido de las palabras dudosas junto a su imagen. Cada corrección
-  enseña a la IA.
-- Procesar carpetas enteras.
-- Instalador de Windows con los modelos incluidos, para usarlo sin internet.
+Lo hacen `ce-app`, la ventana, y `ce-edicion`, las correcciones.
+
+- Páginas a la izquierda, imagen original en el centro y resultado a la derecha,
+  como en FineReader.
+- Se reconoce página a página: cada una se puede corregir mientras se leen las
+  demás, y al detener no se pierde lo hecho.
+- Los bloques se dibujan, se mueven y cambian de tipo con el ratón. La zona nueva
+  se vuelve a leer. En las tablas se dividen, unen y borran filas y columnas.
+- Repaso de las palabras dudosas junto a su imagen. La IA aprende al cerrar el
+  documento o al abrir otro.
+- Los recuadros de campos se guardan como plantilla y se colocan solos en los
+  documentos que se parecen a la muestra.
+- Carpetas enteras, con sus subcarpetas. Nunca pisa un archivo que ya exista.
+- El trabajo se puede guardar en un proyecto (`.converitor`) para seguir otro día.
+- Programa portable, con los modelos incluidos: no usa internet.
+
+La ventana se dibuja con la CPU, así que funciona sin tarjeta gráfica y por
+escritorio remoto. El reconocimiento va en un solo hilo de trabajo, con los
+núcleos que se elijan en «Ajustes», y tras un minuto sin usarse suelta la memoria
+de los modelos.
+
+Límites conocidos:
+
+- El programa no está firmado: Windows avisa la primera vez que se abre.
+- Las carpetas se saltan los PDF con contraseña. Hay que abrirlos uno a uno.
+- Al exportar solo entran las páginas reconocidas, salvo en PDF, que las lleva
+  todas.
 
 ## Cómo se comprueba
 
