@@ -404,20 +404,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "ce-campos"
+version = "0.1.0"
+dependencies = [
+ "ce-modelo",
+ "ce-nucleo",
+ "rust_xlsxwriter",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ce-cli"
 version = "0.1.0"
 dependencies = [
  "ce-aprendizaje",
+ "ce-campos",
  "ce-exportar",
  "ce-modelo",
  "ce-nucleo",
  "ce-pdf",
  "clap",
  "flate2",
+ "serde_json",
  "sha2 0.10.9",
  "tar",
  "ureq",
  "zip",
+]
+
+[[package]]
+name = "ce-edicion"
+version = "0.1.0"
+dependencies = [
+ "ce-modelo",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -437,6 +459,7 @@ version = "0.1.0"
 dependencies = [
  "ce-estructura",
  "ce-modelo",
+ "ce-nucleo",
  "ce-pdf",
  "image",
  "lopdf",

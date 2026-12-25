@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
+license.workspace = true
 publish = false
 
 [dependencies]
@@ -16,3 +17,6 @@ lopdf = { version = "0.48", default-features = false }
 rust_xlsxwriter = "0.107"
 thiserror.workspace = true
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+
+[dev-dependencies]
+ce-nucleo.workspace = true

@@ -433,4 +433,58 @@ mod pruebas {
             assert_eq!(a_pdf(&zona, giro, (0.0, 0.0)), esquina, "{giro}");
         }
     }
+
+    /// PDF de una página con ese contenido y una imagen `Im` opaca.
+    fn pdf(contenido: &str) -> Vec<u8> {
+        let objetos = [
+            "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+            "<</Type/Pages/Kids[3 0 R]/Count 1>>".into(),
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Contents 4 0 R/Resources<</XObject<</Im 5 0 R>>>>>>".into(),
+            contenido.into(),
+            "<</Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8/Length 1>>stream\nA\nendstream".into(),
+        ];
+        let mut datos = String::from("%PDF-1.4\n");
+        let mut indice = String::from("xref\n0 6\n0000000000 65535 f \n");
+        for (i, o) in objetos.iter().enumerate() {
+            indice += &format!("{:010} 00000 n \n", datos.len());
+            datos += &format!("{} 0 obj\n{o}\nendobj\n", i + 1);
+        }
+        let inicio = datos.len();
+        (datos + &indice + &format!("trailer<</Size 6/Root 1 0 R>>\nstartxref\n{inicio}\n%%EOF")).into_bytes()
+    }
+
+    fn limpiar(contenido: &str) -> String {
+        let mut pdf = leer(&pdf(&format!("<</Length {}>>stream\n{contenido}\nendstream", contenido.len())), None).unwrap();
+        let id = pdf.get_pages()[&1];
+        let mut recursos = heredado(&pdf, id, b"Resources").unwrap().as_dict().unwrap().clone();
+        let datos = contenido.as_bytes().to_vec();
+        let zona = Rect { x: 0.0, y: 0.0, ancho: 100.0, alto: 100.0 };
+        quitar_texto(&mut pdf, datos, &mut recursos, &zona).0.map_or(contenido.into(), |d| String::from_utf8(d).unwrap())
+    }
+
+    #[test]
+    fn solo_borra_el_texto_que_no_se_ve() {
+        let imagen = "q 100 0 0 100 0 0 cm /Im Do Q";
+        // Tapado por la imagen o invisible.
+        assert!(!limpiar(&format!("BT (a) Tj ET {imagen}")).contains("(a)"));
+        assert!(!limpiar("BT 3 Tr (a) Tj ET").contains("(a)"));
+        // Encima de la imagen, o la imagen no lo cubre, está recortada o el texto la recorta.
+        for visible in [
+            format!("{imagen} BT (a) Tj ET"),
+            "BT (a) Tj ET q 50 0 0 50 0 0 cm /Im Do Q".into(),
+            "BT (a) Tj ET q 0 0 40 40 re W n 100 0 0 100 0 0 cm /Im Do Q".into(),
+            format!("BT 7 Tr (a) Tj ET {imagen}"),
+        ] {
+            assert!(limpiar(&visible).contains("BDC (a) Tj EMC"), "{visible}");
+        }
+    }
+
+    #[test]
+    fn recupera_un_contenido_con_la_longitud_mal() {
+        let datos = pdf("<</Length 7>>\n\tstream\r\n\tq\r\n\t/Im Do\r\n\tQ\r\n\tendstream");
+        assert!(faltan_objetos(&leer(&datos, None).unwrap()));
+        let pdf = leer(&enderezar_finales(datos), None).unwrap();
+        assert!(!faltan_objetos(&pdf));
+        assert!(pdf.get_page_content(pdf.get_pages()[&1]).windows(6).any(|v| v == b"/Im Do"));
+    }
 }

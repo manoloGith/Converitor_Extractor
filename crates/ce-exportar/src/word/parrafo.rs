@@ -104,7 +104,7 @@ fn encajar(renglones: &[Renglon], original: f32, justificado: bool) -> Ajuste {
 
 /// Corta los renglones en párrafos: donde hay un cambio de línea a propósito o
 /// un renglón con huecos grandes, como en un formulario.
-fn partir<'a>(lineas: &'a [Linea], unido: bool) -> Vec<&'a [Linea]> {
+fn partir(lineas: &[Linea], unido: bool) -> Vec<&[Linea]> {
     let con_huecos: Vec<bool> = lineas.iter().map(|l| !huecos(l).is_empty() || con_relleno(l)).collect();
     let otro_tamano = |i: usize| {
         let razon = tamano(&lineas[i]) / tamano(&lineas[i - 1]);

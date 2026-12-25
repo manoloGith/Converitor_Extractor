@@ -3,7 +3,7 @@ use crate::lineas::{agrupar_en_lineas, alineacion};
 use crate::tablas::{rellenar, tabla_sin_bordes, tablas_con_bordes};
 use crate::zonas::{TipoZona, Zona};
 use crate::orden::ordenar;
-use ce_modelo::{Alineacion, Bloque, Linea, Palabra, Rect, Tabla, TipoBloque, es_marca_lista};
+use ce_modelo::{Alineacion, Bloque, Celda, Linea, Palabra, Rect, Tabla, TipoBloque, es_marca_lista};
 
 /// Todo lo que se sabe de una página, en puntos y ya enderezado.
 pub struct EntradaPagina {
@@ -122,6 +122,61 @@ pub fn montar(entrada: EntradaPagina) -> PaginaMontada {
         b.alineacion = alineacion(&b.lineas, &espacio);
     }
     PaginaMontada { bloques, columnas }
+}
+
+/// Forma un solo bloque con lo que hay en una zona que ha marcado una persona.
+///
+/// El tipo y la caja son los que ella ha elegido. Si es una tabla en la que no se
+/// distinguen columnas, queda con una sola y una fila por renglón.
+pub fn bloque_en_zona(tipo: TipoBloque, caja: Rect, palabras: Vec<Palabra>, segmentos: &[Segmento]) -> Bloque {
+    let mut b = if tipo == TipoBloque::Tabla {
+        let segmentos: Vec<Segmento> = segmentos.iter().filter(|s| !es_trazo_de_letra(s, &palabras)).copied().collect();
+        let dibujada = tablas_con_bordes(&segmentos)
+            .into_iter()
+            .filter(|(c, _)| c.interseccion(&caja) > 0.5 * caja.area())
+            .max_by(|a, b| a.0.area().total_cmp(&b.0.area()));
+        if let Some((borde, mut tabla)) = dibujada {
+            rellenar(&mut tabla, palabras);
+            bloque_tabla(borde, tabla, 1.0)
+        } else {
+            let texto = Rect::envolver(palabras.iter().map(|p| &p.caja)).unwrap_or(caja);
+            let tabla = tabla_sin_bordes(texto, palabras).unwrap_or_else(|ps| una_columna(texto, ps));
+            bloque_tabla(texto, tabla, 1.0)
+        }
+    } else {
+        bloque(tipo, caja, 1.0, agrupar_en_lineas(palabras))
+    };
+    b.alineacion = alineacion(&b.lineas, &caja);
+    b
+}
+
+fn una_columna(caja: Rect, palabras: Vec<Palabra>) -> Tabla {
+    let lineas = agrupar_en_lineas(palabras);
+    let n = lineas.len().max(1);
+    // El borde entre dos filas va a mitad de camino entre sus renglones.
+    let mut cortes = vec![caja.y];
+    cortes.extend(lineas.windows(2).map(|w| (w[0].caja.abajo() + w[1].caja.y) / 2.0));
+    cortes.push(caja.abajo());
+    let mut lineas = lineas.into_iter();
+    let celdas: Vec<Celda> = (0..n)
+        .map(|i| Celda {
+            fila: i as u32,
+            columna: 0,
+            filas_unidas: 1,
+            columnas_unidas: 1,
+            caja: Rect::desde_bordes(caja.x, cortes[i], caja.derecha(), cortes[i + 1]),
+            alineacion: Alineacion::Izquierda,
+            lineas: lineas.next().into_iter().collect(),
+        })
+        .collect();
+    Tabla {
+        filas: n as u32,
+        columnas: 1,
+        con_bordes: false,
+        anchos: vec![caja.ancho],
+        altos: celdas.iter().map(|c| c.caja.alto).collect(),
+        celdas,
+    }
 }
 
 /// En las tablas apretadas, los palos de letras como la «N» parecen bordes.
@@ -406,6 +461,20 @@ mod pruebas {
         assert_eq!(tipos, [TipoBloque::Titulo, TipoBloque::Parrafo, TipoBloque::Lista, TipoBloque::Pie]);
         assert_eq!(b[1].texto(), "Primera línea del texto que sigue y segunda línea del párrafo.");
         assert_eq!(b[2].texto(), "• uno\n• dos");
+    }
+
+    #[test]
+    fn una_zona_marcada_como_tabla_siempre_es_tabla() {
+        let caja = Rect { x: 40.0, y: 90.0, ancho: 300.0, alto: 60.0 };
+        let mut p = texto("un renglón corrido", 50.0, 100.0, 10.0);
+        p.extend(texto("y otro más", 50.0, 120.0, 10.0));
+        let b = bloque_en_zona(TipoBloque::Tabla, caja, p.clone(), &[]);
+        let t = b.tabla.as_ref().unwrap();
+        assert_eq!((t.filas, t.columnas, t.altos.len()), (2, 1, 2));
+        assert_eq!(b.texto(), "un renglón corrido\ny otro más");
+        assert!(bloque_en_zona(TipoBloque::Tabla, caja, vec![], &[]).tabla.is_some());
+        let parrafo = bloque_en_zona(TipoBloque::Parrafo, caja, p, &[]);
+        assert_eq!((parrafo.caja, parrafo.lineas.len()), (caja, 2));
     }
 
     #[test]

@@ -42,7 +42,9 @@ jobs:
       - name: Descargar bibliotecas y modelos
         run: cargo run --release --locked -p ce-cli -- --runtime runtime preparar
       - name: Pruebas con PDF
-        run: cargo test --release --locked -p ce-nucleo --test pdf_de_prueba -- --ignored --test-threads 1
+        run: cargo test --release --locked -p ce-nucleo -p ce-campos --test pdf_de_prueba -- --ignored --test-threads 1
+      - name: Pruebas de exportación
+        run: cargo test --release --locked -p ce-exportar --test exportacion -- --ignored
       - name: Guardar el programa de Windows
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v7

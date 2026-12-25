@@ -79,24 +79,33 @@ impl ArchivoPdf<'_> {
         self.doc.pages().len() as u32
     }
 
+    /// Ancho y alto de una página en puntos.
+    pub fn tamano(&self, numero: u32) -> Result<(f32, f32), ErrorPdf> {
+        let pagina = self.pagina(numero)?;
+        Ok((pagina.width().value, pagina.height().value))
+    }
+
+    fn pagina(&self, numero: u32) -> Result<PdfPage<'_>, ErrorPdf> {
+        if numero == 0 || numero > self.numero_paginas() {
+            return Err(ErrorPdf::PaginaInexistente(numero));
+        }
+        self.doc.pages().get((numero - 1) as _).map_err(lectura)
+    }
+
+    /// Dibuja una página a `escala` píxeles por punto, sin leer su texto.
+    pub fn dibujar(&self, numero: u32, escala: f32) -> Result<RgbImage, ErrorPdf> {
+        dibujar(&self.pagina(numero)?, escala)
+    }
+
     /// Lee una página, empezando en 1, y la dibuja a `ppp` puntos por pulgada.
     ///
     /// En páginas enormes, como planos, baja la resolución para que el lado
     /// mayor no pase de `lado_maximo` píxeles.
     pub fn leer_pagina(&self, numero: u32, ppp: f32, lado_maximo: u32) -> Result<PaginaPdf, ErrorPdf> {
-        if numero == 0 || numero > self.numero_paginas() {
-            return Err(ErrorPdf::PaginaInexistente(numero));
-        }
-        let pagina = self.doc.pages().get((numero - 1) as _).map_err(lectura)?;
+        let pagina = self.pagina(numero)?;
         let (ancho, alto) = (pagina.width().value, pagina.height().value);
         let escala = (ppp / 72.0).min(lado_maximo as f32 / ancho.max(alto));
-        let config = PdfRenderConfig::new()
-            .set_fixed_size((ancho * escala).round().max(1.0) as Pixels, (alto * escala).round().max(1.0) as Pixels);
-        let imagen = pagina
-            .render_with_config(&config)
-            .and_then(|b| b.as_image())
-            .map_err(lectura)?
-            .into_rgb8();
+        let imagen = dibujar(&pagina, escala)?;
 
         let a_pagina = Transformacion::de(&pagina, ancho, alto).map_err(lectura)?;
         let limites = Rect { x: 0.0, y: 0.0, ancho, alto };
@@ -107,6 +116,12 @@ impl ArchivoPdf<'_> {
         let palabras = leer_palabras(&pagina, &a_pagina, &limites).map_err(lectura)?;
         Ok(PaginaPdf { ancho, alto, imagen, escala, palabras, imagenes })
     }
+}
+
+fn dibujar(pagina: &PdfPage, escala: f32) -> Result<RgbImage, ErrorPdf> {
+    let lado = |puntos: f32| (puntos * escala).round().max(1.0) as Pixels;
+    let config = PdfRenderConfig::new().set_fixed_size(lado(pagina.width().value), lado(pagina.height().value));
+    Ok(pagina.render_with_config(&config).and_then(|b| b.as_image()).map_err(lectura)?.into_rgb8())
 }
 
 /// Paso de las coordenadas internas del PDF a la página visible, con su giro y recorte.
