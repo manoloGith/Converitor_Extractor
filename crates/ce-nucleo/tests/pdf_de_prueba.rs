@@ -100,3 +100,27 @@ fn con_poco_consumo_no_se_pierde_texto() {
         contiene(&doc, &["B12345674", "Señalización de emergencia", "1.054,76 €"]);
     }
 }
+
+#[test]
+#[ignore = "necesita los modelos"]
+fn releer_una_zona() {
+    let nucleo = nucleo(Consumo::Minimo);
+    for version in ["", "_escaneado", "_malo"] {
+        let ruta = raiz().join(format!("pruebas/pdf/factura{version}.pdf"));
+        let opciones = Opciones::default();
+        let doc = nucleo.analizar(&ruta, &opciones).unwrap();
+        let pagina = &doc.paginas[0];
+        let preparada = nucleo.preparar_pagina(&ruta, 1, pagina.enderezado, &opciones).unwrap();
+
+        let tabla = bloques(&doc, TipoBloque::Tabla)[0];
+        let otra = nucleo.leer_zona(&preparada, tabla.caja.ampliar(3.0), TipoBloque::Tabla).unwrap();
+        let (a, b) = (tabla.tabla.as_ref().unwrap(), otra.tabla.as_ref().unwrap());
+        assert_eq!((a.filas, a.columnas), (b.filas, b.columnas), "{version}");
+        assert!(otra.texto().contains("Señalización de emergencia"), "{}", otra.texto());
+
+        // Un dato suelto: el NIF.
+        let nif = doc.paginas[0].bloques.iter().flat_map(Bloque::palabras).find(|p| p.texto.contains("B12345674")).unwrap();
+        let leido = nucleo.leer_zona(&preparada, nif.caja.ampliar(2.0), TipoBloque::Parrafo).unwrap();
+        assert!(leido.texto().contains("B12345674"), "{version}: {}", leido.texto());
+    }
+}

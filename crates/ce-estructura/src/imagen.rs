@@ -14,6 +14,10 @@ pub struct Segmento {
 }
 
 impl Segmento {
+    pub fn desplazar(self, x: f32, y: f32) -> Self {
+        let (a_traves, a_lo_largo) = if self.horizontal { (y, x) } else { (x, y) };
+        Self { posicion: self.posicion + a_traves, desde: self.desde + a_lo_largo, hasta: self.hasta + a_lo_largo, ..self }
+    }
     pub fn escalar(self, f: f32) -> Self {
         Self { posicion: self.posicion * f, desde: self.desde * f, hasta: self.hasta * f, ..self }
     }

@@ -4,7 +4,7 @@ mod preparar;
 
 use ce_aprendizaje::Perfil;
 use ce_modelo::{Documento, TipoBloque};
-use ce_nucleo::{Config, Consumo, Nucleo, Opciones};
+use ce_nucleo::{Config, Consumo, Nucleo, Opciones, rutas};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -103,28 +103,13 @@ fn leer_paginas(texto: &str) -> Result<Paginas, String> {
     Ok(Paginas(paginas))
 }
 
-fn carpeta_runtime(pedida: Option<PathBuf>) -> PathBuf {
-    pedida.unwrap_or_else(|| {
-        let junto = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("runtime")));
-        junto.filter(|c| c.is_dir()).unwrap_or_else(|| "runtime".into())
-    })
-}
-
-/// Lo aprendido va en los datos del usuario, no en la carpeta del programa.
 fn perfil_por_defecto() -> Resultado<PathBuf> {
-    let base = if cfg!(windows) {
-        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
-    } else {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/share")))
-    };
-    Ok(base.ok_or("no se encuentra la carpeta de datos del usuario; usa --perfil")?.join("Converitor/aprendizaje.json"))
+    Ok(rutas::perfil().ok_or("no se encuentra la carpeta de datos del usuario; usa --perfil")?)
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let runtime = carpeta_runtime(cli.runtime);
+    let runtime = cli.runtime.unwrap_or_else(rutas::runtime);
     let resultado = match cli.orden {
         Orden::Preparar { sistema } => preparar::preparar(&runtime, sistema),
         Orden::Analizar(a) => analizar(runtime, a),

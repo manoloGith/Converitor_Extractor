@@ -366,6 +366,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ce-edicion"
+version = "0.1.0"
+dependencies = [
+ "ce-modelo",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ce-estructura"
 version = "0.1.0"
 dependencies = [
