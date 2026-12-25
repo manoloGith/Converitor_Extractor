@@ -18,6 +18,24 @@ pub fn frecuencia(palabra: &str) -> Option<f32> {
     lexico.get(palabra).map(|&n| f32::from(n) / -100.0)
 }
 
+/// `false` si las palabras más comunes del texto son de otro idioma: entonces
+/// corregirlo como si fuera español lo estropearía.
+pub fn parece_espanol<'a>(palabras: impl Iterator<Item = &'a str>) -> bool {
+    const ESPANOL: &[&str] = &["y", "el", "los", "las", "del", "en", "una", "con", "por"];
+    // Catalán, gallego, portugués, francés, inglés e italiano.
+    const OTROS: &[&str] = &[
+        "i", "els", "amb", "dels", "és", "als", "unha", "do", "dos", "da", "das", "os", "não", "uma", "em", "com", "et",
+        "le", "les", "du", "des", "est", "dans", "the", "of", "and", "to", "di", "il", "della", "per",
+    ];
+    let (mut propias, mut ajenas) = (0, 0);
+    for p in palabras.map(|p| p.trim_matches(|c: char| !c.is_alphabetic())) {
+        propias += usize::from(ESPANOL.contains(&p));
+        ajenas += usize::from(OTROS.contains(&p));
+    }
+    // En un texto español casi no aparecen; con la mitad ya es bilingüe.
+    ajenas * 2 <= propias
+}
+
 /// Palabras cortas que de verdad se usan solas. Las demás de una a tres letras
 /// del vocabulario son sobre todo siglas y trozos.
 const CORTAS: &[&str] = &[
@@ -48,6 +66,15 @@ pub fn cortes(palabra: &str) -> Vec<(usize, f32)> {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn distingue_otros_idiomas() {
+        let es = |t: &str| parece_espanol(t.split(' '));
+        assert!(es("El informe de los servicios y las obras del municipio"));
+        assert!(es("RESOLUCION"), "sin pistas, se supone español");
+        assert!(!es("El termini per presentar els documents i les dades"));
+        assert!(!es("Le conseil des ministres et du travail"));
+    }
 
     #[test]
     fn sospecha_donde_falta_un_espacio() {

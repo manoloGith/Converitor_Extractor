@@ -421,7 +421,9 @@ impl Perfil {
                     cambian_tipos = true;
                 }
             }
-            if pagina.origen == OrigenTexto::Digital {
+            if pagina.origen == OrigenTexto::Digital
+                || !lexico::parece_espanol(pagina.bloques.iter().flat_map(Bloque::palabras).map(|p| p.texto.as_str()))
+            {
                 continue;
             }
             let mut cortada = false;
