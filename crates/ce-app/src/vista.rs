@@ -3,7 +3,7 @@
 use crate::{BloqueVista, CeldaVista, Marco};
 use ce_edicion::{Sitio, es_dudosa, texto_editable};
 use ce_modelo::{Alineacion, Bloque, Linea, Pagina, Rect, TipoBloque};
-use slint::{Image, ModelRc, Rgb8Pixel, SharedPixelBuffer, SharedString, StyledText, VecModel};
+use slint::{Image, ModelRc, Rgb8Pixel, SharedPixelBuffer, StyledText, VecModel};
 
 /// Mismo orden que `Estilo.tipos` en la interfaz.
 pub const TIPOS: [TipoBloque; 12] = [
