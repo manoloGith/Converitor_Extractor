@@ -1,0 +1,272 @@
+//! Lectura de PDF con Pdfium.
+//!
+//! Pdfium se carga desde un archivo (`pdfium.dll` en Windows), así que no hay
+//! que instalar nada ni tenerlo para compilar.
+
+use ce_modelo::{Estilo, Palabra, Rect};
+use image::RgbImage;
+use pdfium_render::prelude::*;
+use std::path::Path;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ErrorPdf {
+    #[error("no se pudo cargar Pdfium desde {0}: {1}")]
+    Biblioteca(String, String),
+    #[error("el PDF está protegido: hace falta la contraseña correcta")]
+    Contrasena,
+    #[error("no se pudo leer el PDF: {0}")]
+    Lectura(String),
+    #[error("la página {0} no existe")]
+    PaginaInexistente(u32),
+}
+
+fn lectura(e: PdfiumError) -> ErrorPdf {
+    ErrorPdf::Lectura(e.to_string())
+}
+
+/// Acceso a Pdfium. Basta con crear uno por programa.
+pub struct LectorPdf {
+    pdfium: Pdfium,
+}
+
+pub struct ArchivoPdf<'a> {
+    doc: PdfDocument<'a>,
+}
+
+/// Contenido de una página, en puntos y con el origen arriba a la izquierda.
+pub struct PaginaPdf {
+    pub ancho: f32,
+    pub alto: f32,
+    pub imagen: RgbImage,
+    /// Píxeles por punto de `imagen`.
+    pub escala: f32,
+    /// Palabras del texto incluido en el PDF, si lo hay.
+    pub palabras: Vec<Palabra>,
+    /// Zonas ocupadas por fotos o escaneados.
+    pub imagenes: Vec<Rect>,
+}
+
+impl LectorPdf {
+    /// Carga Pdfium de `carpeta`, o el del sistema si allí no está.
+    ///
+    /// Pdfium solo se puede cargar una vez por proceso; las llamadas siguientes
+    /// reutilizan la primera.
+    pub fn nuevo(carpeta: impl AsRef<Path>) -> Result<Self, ErrorPdf> {
+        let ruta = Pdfium::pdfium_platform_library_name_at_path(&carpeta);
+        match Pdfium::bind_to_library(&ruta).or_else(|e| match e {
+            PdfiumError::PdfiumLibraryBindingsAlreadyInitialized => Err(e),
+            _ => Pdfium::bind_to_system_library().map_err(|_| e),
+        }) {
+            Ok(enlace) => Ok(Self { pdfium: Pdfium::new(enlace) }),
+            Err(PdfiumError::PdfiumLibraryBindingsAlreadyInitialized) => {
+                Ok(Self { pdfium: Pdfium::default() })
+            }
+            Err(e) => Err(ErrorPdf::Biblioteca(ruta.display().to_string(), e.to_string())),
+        }
+    }
+
+    pub fn abrir(&self, ruta: impl AsRef<Path>, contrasena: Option<&str>) -> Result<ArchivoPdf<'_>, ErrorPdf> {
+        let doc = self.pdfium.load_pdf_from_file(ruta.as_ref(), contrasena).map_err(|e| match e {
+            PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => ErrorPdf::Contrasena,
+            e => lectura(e),
+        })?;
+        Ok(ArchivoPdf { doc })
+    }
+}
+
+impl ArchivoPdf<'_> {
+    pub fn numero_paginas(&self) -> u32 {
+        self.doc.pages().len() as u32
+    }
+
+    /// Lee una página, empezando en 1, y la dibuja a `ppp` puntos por pulgada.
+    ///
+    /// En páginas enormes, como planos, baja la resolución para que el lado
+    /// mayor no pase de `lado_maximo` píxeles.
+    pub fn leer_pagina(&self, numero: u32, ppp: f32, lado_maximo: u32) -> Result<PaginaPdf, ErrorPdf> {
+        if numero == 0 || numero > self.numero_paginas() {
+            return Err(ErrorPdf::PaginaInexistente(numero));
+        }
+        let pagina = self.doc.pages().get((numero - 1) as _).map_err(lectura)?;
+        let (ancho, alto) = (pagina.width().value, pagina.height().value);
+        let escala = (ppp / 72.0).min(lado_maximo as f32 / ancho.max(alto));
+        let config = PdfRenderConfig::new()
+            .set_fixed_size((ancho * escala).round().max(1.0) as Pixels, (alto * escala).round().max(1.0) as Pixels);
+        let imagen = pagina
+            .render_with_config(&config)
+            .and_then(|b| b.as_image())
+            .map_err(lectura)?
+            .into_rgb8();
+
+        let a_pagina = Transformacion::de(&pagina, ancho, alto).map_err(lectura)?;
+        let limites = Rect { x: 0.0, y: 0.0, ancho, alto };
+        let mut imagenes = Vec::new();
+        for objeto in pagina.objects().iter() {
+            zonas_de_imagen(&objeto, &a_pagina, &limites, &mut imagenes);
+        }
+        let palabras = leer_palabras(&pagina, &a_pagina, &limites).map_err(lectura)?;
+        Ok(PaginaPdf { ancho, alto, imagen, escala, palabras, imagenes })
+    }
+}
+
+/// Paso de las coordenadas internas del PDF a la página visible, con su giro y recorte.
+struct Transformacion([f32; 6]);
+
+impl Transformacion {
+    fn de(pagina: &PdfPage, ancho: f32, alto: f32) -> Result<Self, PdfiumError> {
+        // Pdfium devuelve píxeles enteros: con una imagen ficticia grande el error es despreciable.
+        let aumento = 20_000.0 / ancho.max(alto);
+        let config = PdfRenderConfig::new().set_fixed_size((ancho * aumento) as Pixels, (alto * aumento) as Pixels);
+        let punto = |x: f32, y: f32| -> Result<(f32, f32), PdfiumError> {
+            let (px, py) = pagina.points_to_pixels(PdfPoints::new(x), PdfPoints::new(y), &config)?;
+            Ok((px as f32 / aumento, py as f32 / aumento))
+        };
+        const D: f32 = 500.0;
+        let (o, ex, ey) = (punto(0.0, 0.0)?, punto(D, 0.0)?, punto(0.0, D)?);
+        Ok(Self([(ex.0 - o.0) / D, (ex.1 - o.1) / D, (ey.0 - o.0) / D, (ey.1 - o.1) / D, o.0, o.1]))
+    }
+
+    fn rect(&self, r: &PdfRect) -> Rect {
+        let [a, b, c, d, e, f] = self.0;
+        let p = |x: f32, y: f32| (a * x + c * y + e, b * x + d * y + f);
+        let (x0, y0) = p(r.left().value, r.bottom().value);
+        let (x1, y1) = p(r.right().value, r.top().value);
+        Rect::desde_bordes(x0, y0, x1, y1)
+    }
+}
+
+fn zonas_de_imagen(objeto: &PdfPageObject, t: &Transformacion, limites: &Rect, salida: &mut Vec<Rect>) {
+    match objeto {
+        PdfPageObject::Image(_) => {
+            if let Ok(b) = objeto.bounds() {
+                let r = t.rect(&b.to_rect());
+                if r.interseccion(limites) > 0.0 {
+                    salida.push(Rect::desde_bordes(
+                        r.x.max(0.0),
+                        r.y.max(0.0),
+                        r.derecha().min(limites.ancho),
+                        r.abajo().min(limites.alto),
+                    ));
+                }
+            }
+        }
+        PdfPageObject::XObjectForm(formulario) => {
+            for hijo in formulario.iter() {
+                zonas_de_imagen(&hijo, t, limites, salida);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn leer_palabras(pagina: &PdfPage, t: &Transformacion, limites: &Rect) -> Result<Vec<Palabra>, PdfiumError> {
+    let texto = pagina.text()?;
+    let mut palabras: Vec<Palabra> = Vec::new();
+    let mut actual: Option<Palabra> = None;
+    for c in texto.chars().iter() {
+        // Pdfium usa U+FFFE para el guion de final de línea.
+        let ch = match c.unicode_char() {
+            Some('\u{fffe}' | '\u{2}') => '-',
+            Some(ch) => ch,
+            None => '\u{fffd}',
+        };
+        if ch.is_whitespace() || ch == '\0' {
+            palabras.extend(actual.take());
+            continue;
+        }
+        let Ok(limite) = c.loose_bounds() else { continue };
+        let caja = t.rect(&limite);
+        if !limites.contiene(caja.centro()) {
+            continue;
+        }
+        if let Some(p) = &mut actual {
+            let misma_linea = p.caja.solape_y(&caja) > 0.5 * caja.alto.min(p.caja.alto);
+            let hueco = caja.x - p.caja.derecha();
+            if misma_linea && hueco < 0.3 * caja.alto && hueco > -caja.alto {
+                p.caja = p.caja.union(&caja);
+                p.texto.push(ch);
+                continue;
+            }
+            palabras.extend(actual.take());
+        }
+        actual = Some(Palabra {
+            texto: ch.to_string(),
+            caja,
+            confianza: 1.0,
+            estilo: Some(estilo(&c)),
+            texto_ocr: None,
+        });
+    }
+    palabras.extend(actual);
+    Ok(palabras)
+}
+
+fn estilo(c: &PdfPageTextChar) -> Estilo {
+    let nombre = c.font_name();
+    // Las fuentes incrustadas llevan un prefijo del tipo «ABCDEF+».
+    let fuente = nombre.split_once('+').map_or(nombre.as_str(), |(_, n)| n).to_string();
+    let minusculas = fuente.to_lowercase();
+    let peso = matches!(
+        c.font_weight(),
+        Some(PdfFontWeight::Weight600 | PdfFontWeight::Weight700Bold | PdfFontWeight::Weight800 | PdfFontWeight::Weight900)
+    );
+    let color = c.fill_color().map_or((0, 0, 0), |k| (k.red(), k.green(), k.blue()));
+    Estilo {
+        tamano: (c.scaled_font_size().value * 10.0).round() / 10.0,
+        negrita: peso || c.font_is_bold_reenforced() || minusculas.contains("bold"),
+        cursiva: c.font_is_italic() || minusculas.contains("italic") || minusculas.contains("oblique"),
+        color: format!("#{:02x}{:02x}{:02x}", color.0, color.1, color.2),
+        fuente,
+    }
+}
+
+/// Indica si el texto incluido en la página se puede usar tal cual.
+///
+/// Lo descarta cuando la página es un escaneado (el texto sería un OCR previo
+/// de calidad desconocida) o cuando sus letras no forman texto legible, algo
+/// habitual en PDF con fuentes mal codificadas.
+pub fn texto_fiable(pagina: &PaginaPdf) -> bool {
+    let area = pagina.ancho * pagina.alto;
+    if pagina.imagenes.iter().any(|i| i.area() > 0.8 * area) {
+        return false;
+    }
+    texto_legible(pagina.palabras.iter().map(|p| p.texto.as_str()))
+}
+
+fn texto_legible<'a>(palabras: impl Iterator<Item = &'a str>) -> bool {
+    let (mut total, mut raros, mut letras, mut vocales) = (0u32, 0u32, 0u32, 0u32);
+    for c in palabras.flat_map(str::chars) {
+        total += 1;
+        let conocido = c.is_ascii_graphic()
+            || ('\u{a1}'..='\u{17f}').contains(&c)
+            || ('\u{370}'..='\u{3ff}').contains(&c)
+            || ('\u{2010}'..='\u{27bf}').contains(&c)
+            || ('\u{fb00}'..='\u{fb06}').contains(&c);
+        raros += u32::from(!conocido);
+        if c.is_alphabetic() {
+            letras += 1;
+            vocales += u32::from("aeiouáéíóúüAEIOUÁÉÍÓÚÜ".contains(c));
+        }
+    }
+    if total == 0 || raros * 10 > total {
+        return false;
+    }
+    // Con pocas letras (una tabla de cifras) la proporción de vocales no dice nada.
+    letras < 80 || (0.2..0.7).contains(&(vocales as f32 / letras as f32))
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::texto_legible;
+
+    #[test]
+    fn distingue_texto_de_codificacion_rota() {
+        let bueno = "La superficie inundada volvió a crecer según los primeros informes del año";
+        assert!(texto_legible(bueno.split(' ').cycle().take(40)));
+        assert!(!texto_legible(["\u{fffd}\u{e001}\u{e002}abc"].into_iter()));
+        // Fuente sin tabla de caracteres: letras desplazadas.
+        assert!(!texto_legible(["Od", "vxshuilflh", "lqxqgdgd", "yroylr", "d", "fuhfhu"].into_iter().cycle().take(40)));
+        assert!(texto_legible(["1.054,76", "€", "18,50"].into_iter()));
+        assert!(!texto_legible([].into_iter()));
+    }
+}

@@ -1,0 +1,214 @@
+//! Programa de consola del núcleo.
+
+mod preparar;
+
+use ce_aprendizaje::Perfil;
+use ce_modelo::{Documento, TipoBloque};
+use ce_nucleo::{Config, Consumo, Nucleo, Opciones};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+type Resultado<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+#[derive(Parser)]
+#[command(name = "converitor", version, about = "Lee un PDF en español, digital o escaneado, y reconoce su texto y su estructura")]
+struct Cli {
+    /// Carpeta con las bibliotecas y los modelos [por defecto: «runtime», junto al programa o en la carpeta actual]
+    #[arg(long, global = true)]
+    runtime: Option<PathBuf>,
+    #[command(subcommand)]
+    orden: Orden,
+}
+
+#[derive(Subcommand)]
+enum Orden {
+    /// Descarga las bibliotecas y los modelos. Solo hace falta una vez y es lo único que usa internet
+    Preparar {
+        /// Sistema para el que se descargan las bibliotecas
+        #[arg(long, value_enum, default_value_t = preparar::Sistema::actual())]
+        sistema: preparar::Sistema,
+    },
+    /// Analiza un PDF y guarda el texto, la estructura (JSON) y las imágenes
+    Analizar(Analizar),
+    /// Aprende de un JSON corregido comparándolo con el original
+    Aprender {
+        original: PathBuf,
+        corregido: PathBuf,
+        #[arg(long)]
+        perfil: Option<PathBuf>,
+    },
+}
+
+#[derive(Args)]
+struct Analizar {
+    pdf: PathBuf,
+    /// Carpeta de salida [por defecto: el nombre del PDF, en la carpeta actual]
+    #[arg(short, long)]
+    salida: Option<PathBuf>,
+    /// Páginas, por ejemplo 1,3,5-8 [por defecto: todas]
+    #[arg(short, long, value_parser = leer_paginas)]
+    paginas: Option<Paginas>,
+    #[arg(long, value_enum, default_value_t = NivelConsumo::Normal)]
+    consumo: NivelConsumo,
+    /// Hilos de CPU [por defecto: la mitad, hasta 4]
+    #[arg(long)]
+    hilos: Option<usize>,
+    /// Lee la imagen aunque el PDF ya tenga texto
+    #[arg(long)]
+    forzar_ocr: bool,
+    #[arg(long)]
+    contrasena: Option<String>,
+    /// Archivo con lo aprendido
+    #[arg(long)]
+    perfil: Option<PathBuf>,
+    /// No usa ni guarda lo aprendido
+    #[arg(long, conflicts_with = "perfil")]
+    sin_perfil: bool,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum NivelConsumo {
+    /// Sin modelo de estructura
+    Minimo,
+    /// Modelo de estructura pequeño
+    Ligero,
+    /// Modelo de estructura más fiable
+    Normal,
+}
+
+#[derive(Clone)]
+struct Paginas(Vec<u32>);
+
+fn leer_paginas(texto: &str) -> Result<Paginas, String> {
+    let numero = |t: &str| t.trim().parse::<u32>().ok().filter(|n| *n > 0).ok_or(format!("«{t}» no es una página"));
+    let mut paginas = Vec::new();
+    for parte in texto.split(',') {
+        match parte.split_once('-') {
+            Some((a, b)) => {
+                let (a, b) = (numero(a)?, numero(b)?);
+                if a > b {
+                    return Err(format!("el rango {parte} está al revés"));
+                }
+                paginas.extend(a..=b);
+            }
+            None => paginas.push(numero(parte)?),
+        }
+    }
+    paginas.sort_unstable();
+    paginas.dedup();
+    Ok(Paginas(paginas))
+}
+
+fn carpeta_runtime(pedida: Option<PathBuf>) -> PathBuf {
+    pedida.unwrap_or_else(|| {
+        let junto = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("runtime")));
+        junto.filter(|c| c.is_dir()).unwrap_or_else(|| "runtime".into())
+    })
+}
+
+/// Lo aprendido va en los datos del usuario, no en la carpeta del programa.
+fn perfil_por_defecto() -> Resultado<PathBuf> {
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/share")))
+    };
+    Ok(base.ok_or("no se encuentra la carpeta de datos del usuario; usa --perfil")?.join("Converitor/aprendizaje.json"))
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let runtime = carpeta_runtime(cli.runtime);
+    let resultado = match cli.orden {
+        Orden::Preparar { sistema } => preparar::preparar(&runtime, sistema),
+        Orden::Analizar(a) => analizar(runtime, a),
+        Orden::Aprender { original, corregido, perfil } => aprender(&original, &corregido, perfil),
+    };
+    match resultado {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn analizar(runtime: PathBuf, a: Analizar) -> Resultado {
+    let mut config = Config::en(runtime);
+    config.consumo = match a.consumo {
+        NivelConsumo::Minimo => Consumo::Minimo,
+        NivelConsumo::Ligero => Consumo::Ligero,
+        NivelConsumo::Normal => Consumo::Normal,
+    };
+    config.hilos = a.hilos.unwrap_or(config.hilos);
+    config.perfil = match (a.sin_perfil, a.perfil) {
+        (true, _) => None,
+        (false, Some(p)) => Some(p),
+        (false, None) => Some(perfil_por_defecto()?),
+    };
+    let nombre = a.pdf.file_stem().ok_or("el PDF no tiene nombre")?;
+    let salida = a.salida.unwrap_or_else(|| nombre.into());
+    let opciones = Opciones {
+        paginas: a.paginas.map(|p| p.0).unwrap_or_default(),
+        contrasena: a.contrasena,
+        forzar_ocr: a.forzar_ocr,
+        carpeta_imagenes: Some(salida.clone()),
+    };
+    let doc = Nucleo::nuevo(config)?.analizar_con_avance(&a.pdf, &opciones, |hechas, total| {
+        eprint!("\rPáginas: {hechas}/{total}");
+        true
+    })?;
+    eprintln!();
+    doc.guardar(salida.join("documento.json"))?;
+    std::fs::write(salida.join("texto.txt"), doc.texto())?;
+    resumir(&doc);
+    println!("Guardado en {}", salida.display());
+    Ok(())
+}
+
+fn resumir(doc: &Documento) {
+    for p in &doc.paginas {
+        if let Some(e) = &p.error {
+            println!("Página {}: no se pudo analizar ({e})", p.numero);
+            continue;
+        }
+        let cuenta = |t: TipoBloque| p.bloques.iter().filter(|b| b.tipo == t).count();
+        println!(
+            "Página {}: texto {:?}, {} bloques, {} títulos, {} tablas, {} imágenes, {} columnas",
+            p.numero, p.origen, p.bloques.len(), cuenta(TipoBloque::Titulo), cuenta(TipoBloque::Tabla),
+            cuenta(TipoBloque::Imagen), p.columnas
+        );
+    }
+}
+
+fn aprender(original: &Path, corregido: &Path, perfil: Option<PathBuf>) -> Resultado {
+    let ruta = perfil.map_or_else(perfil_por_defecto, Ok)?;
+    let mut perfil = Perfil::cargar(&ruta)?;
+    let r = perfil.aprender(&Documento::cargar(original)?, &Documento::cargar(corregido)?);
+    perfil.guardar(&ruta)?;
+    println!("Aprendido: {} palabras y {} tipos de bloque.", r.palabras, r.tipos);
+    println!("En total: {}.", perfil.resumen());
+    Ok(())
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn rangos_de_paginas() {
+        assert_eq!(leer_paginas("5-7,1, 6").unwrap().0, [1, 5, 6, 7]);
+        for malo in ["", "0", "a", "3-1", "2-"] {
+            assert!(leer_paginas(malo).is_err(), "{malo}");
+        }
+    }
+
+    #[test]
+    fn argumentos_validos() {
+        use clap::CommandFactory;
+        Cli::command().debug_assert();
+    }
+}

@@ -1,0 +1,15 @@
+[package]
+name = "ce-ocr"
+description = "Reconocimiento de texto en español con modelos locales"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+ce-modelo.workspace = true
+image.workspace = true
+oar-ocr.workspace = true
+ort.workspace = true
+thiserror.workspace = true
