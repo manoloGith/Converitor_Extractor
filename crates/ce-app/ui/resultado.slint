@@ -1,0 +1,229 @@
+import { Palette, ScrollView, ComboBox, Button, LineEdit } from "std-widgets.slint";
+import { Programa, BloqueVista, CeldaVista, Estilo } from "tipos.slint";
+import { BotonIcono, Separador } from "controles.slint";
+
+/// Texto con las palabras dudosas marcadas, que al elegirlo se puede escribir.
+component TextoEditable inherits Rectangle {
+    in property <string> bloque;
+    in property <int> celda: -1;
+    in property <string> texto;
+    in property <styled-text> vista;
+    in property <bool> editando;
+    in property <length> letra: 13px;
+    in property <int> alineacion;
+    in property <bool> negrita;
+    property <TextHorizontalAlignment> lado: root.alineacion == 1 ? TextHorizontalAlignment.center
+        : root.alineacion == 2 ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+
+    min-height: max(18px, contenido.min-height);
+    preferred-height: self.min-height;
+
+    contenido := VerticalLayout {
+        width: root.width;
+        if !root.editando : StyledText {
+            text: root.vista;
+            default-font-size: root.letra;
+            default-color: Palette.foreground;
+            horizontal-alignment: root.lado;
+        }
+        if root.editando : campo := TextInput {
+            text: root.texto;
+            single-line: false;
+            wrap: word-wrap;
+            font-size: root.letra;
+            font-weight: root.negrita ? 700 : 400;
+            color: Palette.foreground;
+            horizontal-alignment: root.lado;
+            init => {
+                if Programa.enfocar-texto {
+                    Programa.enfocar-texto = false;
+                    self.focus();
+                }
+            }
+            edited => { Programa.texto-cambiado(root.bloque, root.celda, self.text); }
+            changed has-focus => {
+                if !self.has-focus { Programa.volcar-texto(); }
+            }
+            key-pressed(e) => {
+                if e.text == Key.Escape {
+                    Programa.volcar-texto();
+                    self.clear-focus();
+                    return accept;
+                }
+                reject
+            }
+        }
+    }
+}
+
+component TablaVista inherits Rectangle {
+    in property <BloqueVista> bloque;
+    height: root.bloque.alto-tabla;
+    border-width: 1px;
+    border-color: Palette.border;
+    for c in root.bloque.celdas : Rectangle {
+        x: c.x * root.width;
+        y: c.y;
+        width: c.ancho * root.width + 1px;
+        height: c.alto + 1px;
+        border-width: c.elegida ? 2px : 1px;
+        border-color: c.elegida ? Palette.accent-background : Palette.border;
+        clip: true;
+        TextoEditable {
+            x: 4px;
+            y: 3px;
+            width: parent.width - 8px;
+            height: self.min-height;
+            bloque: root.bloque.id;
+            celda: c.indice;
+            texto: c.texto;
+            vista: c.vista;
+            editando: c.elegida;
+            alineacion: c.alineacion;
+            letra: 12px;
+        }
+        // Encima del texto, que si no se queda con los clics.
+        if !c.elegida : TouchArea {
+            clicked => {
+                Programa.enfocar-texto = true;
+                Programa.elegir-celda(root.bloque.id, c.indice);
+            }
+        }
+    }
+}
+
+component BloqueEditable inherits Rectangle {
+    in property <BloqueVista> bloque;
+    border-radius: 3px;
+    border-width: 1px;
+    border-color: root.bloque.elegido ? Palette.accent-background : zona.has-hover ? Palette.border : transparent;
+    background: root.bloque.elegido ? Palette.accent-background.with-alpha(0.06) : transparent;
+    accessible-role: groupbox;
+    accessible-label: root.bloque.etiqueta;
+
+    zona := TouchArea {
+        clicked => {
+            Programa.enfocar-texto = true;
+            Programa.elegir-bloque(root.bloque.id);
+        }
+    }
+    HorizontalLayout {
+        padding: 5px;
+        spacing: 8px;
+        Rectangle { width: 3px; background: Estilo.color(root.bloque.tipo); border-radius: 1.5px; }
+        VerticalLayout {
+            spacing: 3px;
+            if root.bloque.elegido || root.bloque.tipo > 3 : Text {
+                text: root.bloque.etiqueta;
+                font-size: 10px;
+                color: Estilo.color(root.bloque.tipo);
+            }
+            if root.bloque.tipo == 3 : TablaVista { bloque: root.bloque; }
+            if root.bloque.tipo != 3 && !(root.bloque.tipo == 4 && root.bloque.texto == "" && !root.bloque.elegido) : TextoEditable {
+                bloque: root.bloque.id;
+                texto: root.bloque.texto;
+                vista: root.bloque.vista;
+                editando: root.bloque.elegido;
+                alineacion: root.bloque.alineacion;
+                negrita: root.bloque.tipo == 0;
+                letra: root.bloque.tipo != 0 ? (root.bloque.tipo > 4 ? 11px : 13px) : root.bloque.nivel == 1 ? 19px : root.bloque.nivel == 2 ? 16px : 14px;
+            }
+        }
+    }
+    if !root.bloque.elegido && root.bloque.tipo != 3 : TouchArea {
+        clicked => {
+            Programa.enfocar-texto = true;
+            Programa.elegir-bloque(root.bloque.id);
+        }
+    }
+}
+
+component BarraBloque inherits Rectangle {
+    height: contenido.preferred-height;
+    background: Palette.alternate-background;
+    contenido := VerticalLayout {
+        padding: 5px;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 4px;
+            ComboBox {
+                horizontal-stretch: 1;
+                min-width: 120px;
+                enabled: Programa.hay-elegido && !Programa.ocupado;
+                model: Estilo.tipos;
+                current-index: Programa.tipo-elegido;
+                selected => { Programa.cambiar-tipo(self.current-index); }
+            }
+            if Programa.hay-elegido && Programa.tipo-elegido == 0 : ComboBox {
+                width: 100px;
+                model: ["Nivel 1", "Nivel 2", "Nivel 3", "Nivel 4"];
+                current-index: Programa.nivel-elegido - 1;
+                selected => { Programa.cambiar-nivel(self.current-index + 1); }
+            }
+            BotonIcono { icono: @image-url("iconos/subir.svg"); texto: "Leer antes"; activo: Programa.hay-elegido; pulsado => { Programa.mover-orden(-1); } }
+            BotonIcono { icono: @image-url("iconos/bajar.svg"); texto: "Leer después"; activo: Programa.hay-elegido; pulsado => { Programa.mover-orden(1); } }
+            BotonIcono { icono: @image-url("iconos/borrar.svg"); texto: "Quitar bloque"; activo: Programa.hay-elegido; pulsado => { Programa.borrar-elegido(); } }
+        }
+        if Programa.hay-elegido && Programa.tipo-elegido == 3 : HorizontalLayout {
+            spacing: 4px;
+            for grupo in [
+                { titulo: "Fila…", base: 0, nombres: ["Dividir", "Unir con la siguiente", "Borrar"] },
+                { titulo: "Columna…", base: 3, nombres: ["Dividir", "Unir con la siguiente", "Borrar"] },
+                { titulo: "Celda…", base: 6, nombres: ["Unir con la derecha", "Unir con la de abajo", "Separar"] },
+            ] : ContextMenuArea {
+                enabled: false;
+                horizontal-stretch: 1;
+                Menu {
+                    for nombre[i] in grupo.nombres : MenuItem {
+                        title: nombre;
+                        activated => { Programa.cambiar-tabla(grupo.base + i); }
+                    }
+                }
+                abrir := Button {
+                    text: grupo.titulo;
+                    enabled: Programa.celda-elegida;
+                    clicked => { parent.show({ x: 0px, y: self.height }); }
+                }
+            }
+        }
+    }
+}
+
+export component PanelTexto inherits Rectangle {
+    background: Palette.background;
+    VerticalLayout {
+        BarraBloque { }
+        Rectangle { height: 1px; background: Palette.border; }
+        if !Programa.pagina-reconocida : VerticalLayout {
+            alignment: center;
+            padding: 24px;
+            spacing: 12px;
+            Text {
+                text: Programa.abierto ? "Esta página todavía no se ha reconocido." : "Aquí aparecerá el texto reconocido.";
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                color: Palette.foreground;
+            }
+            if Programa.abierto : HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                Button { text: "Reconocer esta página"; enabled: !Programa.ocupado; clicked => { Programa.reconocer-pagina(); } }
+                Button { text: "Reconocer todo"; primary: true; enabled: !Programa.ocupado; clicked => { Programa.reconocer-todo(); } }
+            }
+        }
+        if Programa.pagina-reconocida : hoja := ScrollView {
+            content-width: self.visible-width;
+            VerticalLayout {
+                padding: 8px;
+                spacing: 4px;
+                alignment: start;
+                if Programa.bloques.length == 0 : Text {
+                    text: "No se ha encontrado contenido en esta página.";
+                    color: Palette.foreground;
+                    wrap: word-wrap;
+                }
+                for b in Programa.bloques : BloqueEditable { bloque: b; }
+            }
+        }
+    }
+}

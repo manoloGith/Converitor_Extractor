@@ -25,26 +25,32 @@ struct Descarga {
     /// Archivo que se saca del comprimido. Vacío si se guarda tal cual.
     dentro: &'static str,
     destino: &'static str,
+    /// Licencias que acompañan a la biblioteca: un archivo o una carpeta del comprimido.
+    licencias: &'static [&'static str],
 }
 
 const fn d(url: &'static str, sha256: &'static str, dentro: &'static str, destino: &'static str) -> Descarga {
-    Descarga { url, sha256, dentro, destino }
+    Descarga { url, sha256, dentro, destino, licencias: &[] }
+}
+
+const fn con_licencias(d: Descarga, licencias: &'static [&'static str]) -> Descarga {
+    Descarga { licencias, ..d }
 }
 
 const WINDOWS: &[Descarga] = &[
-    d("https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8230/pdfium-win-x64.tgz",
-      "87e9e231c61305fb571cd18e2fa19f9d95a2f3604bd2214a82153da9bfaebdfa", "bin/pdfium.dll", "pdfium.dll"),
-    d("https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/onnxruntime-win-x64-1.31.0.zip",
+    con_licencias(d("https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8230/pdfium-win-x64.tgz",
+      "87e9e231c61305fb571cd18e2fa19f9d95a2f3604bd2214a82153da9bfaebdfa", "bin/pdfium.dll", "pdfium.dll"), &["LICENSE", "licenses/"]),
+    con_licencias(d("https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/onnxruntime-win-x64-1.31.0.zip",
       "3958d8a44984160692c1b4ffd0de3cb48f8c39f9d34bb31e433db06e30b82195",
-      "onnxruntime-win-x64-1.31.0/lib/onnxruntime.dll", "onnxruntime.dll"),
+      "onnxruntime-win-x64-1.31.0/lib/onnxruntime.dll", "onnxruntime.dll"), &["onnxruntime-win-x64-1.31.0/LICENSE", "onnxruntime-win-x64-1.31.0/ThirdPartyNotices.txt"]),
 ];
 
 const LINUX: &[Descarga] = &[
-    d("https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8230/pdfium-linux-x64.tgz",
-      "c6574db9540041abed514ec5ab51a764a281b9c36bee764b81397ac39ead63a8", "lib/libpdfium.so", "libpdfium.so"),
-    d("https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/onnxruntime-linux-x64-1.31.0.tgz",
+    con_licencias(d("https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8230/pdfium-linux-x64.tgz",
+      "c6574db9540041abed514ec5ab51a764a281b9c36bee764b81397ac39ead63a8", "lib/libpdfium.so", "libpdfium.so"), &["LICENSE", "licenses/"]),
+    con_licencias(d("https://github.com/microsoft/onnxruntime/releases/download/v1.31.0/onnxruntime-linux-x64-1.31.0.tgz",
       "cc5c72baf5ae5c8238a6841f0897227be2d02826b9cf98eaf02fdefaeeb03a57",
-      "onnxruntime-linux-x64-1.31.0/lib/libonnxruntime.so.1.31.0", "libonnxruntime.so"),
+      "onnxruntime-linux-x64-1.31.0/lib/libonnxruntime.so.1.31.0", "libonnxruntime.so"), &["onnxruntime-linux-x64-1.31.0/LICENSE", "onnxruntime-linux-x64-1.31.0/ThirdPartyNotices.txt"]),
 ];
 
 const MODELOS: &[Descarga] = &[
@@ -73,7 +79,7 @@ pub fn preparar(carpeta: &Path, sistema: Sistema) -> Resultado {
             continue;
         }
         println!("Descargando {}…", archivo.destino);
-        let datos = descargar(archivo).map_err(|e| format!("{}: {e}", archivo.url))?;
+        let datos = descargar(archivo, carpeta).map_err(|e| format!("{}: {e}", archivo.url))?;
         let temporal = destino.with_extension("parte");
         fs::write(&temporal, datos)?;
         fs::rename(temporal, destino)?;
@@ -82,7 +88,7 @@ pub fn preparar(carpeta: &Path, sistema: Sistema) -> Resultado {
     Ok(())
 }
 
-fn descargar(archivo: &Descarga) -> Resultado<Vec<u8>> {
+fn descargar(archivo: &Descarga, carpeta: &Path) -> Resultado<Vec<u8>> {
     let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
     let agente = ureq::Agent::new_with_config(ureq::Agent::config_builder().tls_config(tls).build());
     let datos = agente.get(archivo.url).call()?.into_body().into_with_config().limit(500 << 20).read_to_vec()?;
@@ -90,21 +96,45 @@ fn descargar(archivo: &Descarga) -> Resultado<Vec<u8>> {
     if huella != archivo.sha256 {
         return Err("el archivo descargado no es el esperado".into());
     }
-    if archivo.dentro.is_empty() { Ok(datos) } else { extraer(&datos, archivo) }
+    if archivo.dentro.is_empty() {
+        return Ok(datos);
+    }
+    let mut biblioteca = None;
+    let licencias = carpeta.join("licencias").join(Path::new(archivo.destino).file_stem().unwrap_or_default());
+    recorrer(&datos, archivo.url.ends_with(".zip"), |nombre, leer| {
+        let mut contenido = Vec::new();
+        if nombre == archivo.dentro {
+            leer.read_to_end(&mut contenido)?;
+            biblioteca = Some(contenido);
+        } else if archivo.licencias.iter().any(|l| nombre == *l || (l.ends_with('/') && nombre.starts_with(l))) {
+            leer.read_to_end(&mut contenido)?;
+            fs::create_dir_all(&licencias)?;
+            fs::write(licencias.join(Path::new(nombre).file_name().unwrap_or_default()), contenido)?;
+        }
+        Ok(())
+    })?;
+    biblioteca.ok_or_else(|| format!("no contiene {}", archivo.dentro).into())
 }
 
-fn extraer(datos: &[u8], archivo: &Descarga) -> Resultado<Vec<u8>> {
-    let mut salida = Vec::new();
-    if archivo.url.ends_with(".zip") {
-        zip::ZipArchive::new(Cursor::new(datos))?.by_name(archivo.dentro)?.read_to_end(&mut salida)?;
-        return Ok(salida);
+/// Pasa por los archivos de un comprimido, `.zip` o `.tgz`.
+fn recorrer(datos: &[u8], zip: bool, mut ver: impl FnMut(&str, &mut dyn Read) -> Resultado) -> Resultado {
+    if zip {
+        let mut comprimido = zip::ZipArchive::new(Cursor::new(datos))?;
+        for i in 0..comprimido.len() {
+            let mut entrada = comprimido.by_index(i)?;
+            if entrada.is_file() {
+                let nombre = entrada.name().to_string();
+                ver(&nombre, &mut entrada)?;
+            }
+        }
+        return Ok(());
     }
     for entrada in tar::Archive::new(flate2::read::GzDecoder::new(datos)).entries()? {
         let mut entrada = entrada?;
-        if entrada.path()?.strip_prefix("./").map_or(entrada.path()?.as_ref() == Path::new(archivo.dentro), |p| p == Path::new(archivo.dentro)) {
-            entrada.read_to_end(&mut salida)?;
-            return Ok(salida);
+        if entrada.header().entry_type().is_file() {
+            let nombre = entrada.path()?.to_string_lossy().trim_start_matches("./").to_string();
+            ver(&nombre, &mut entrada)?;
         }
     }
-    Err(format!("no contiene {}", archivo.dentro).into())
+    Ok(())
 }

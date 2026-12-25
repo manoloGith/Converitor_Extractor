@@ -1,0 +1,221 @@
+import { Palette, Button, ProgressIndicator, TabWidget } from "std-widgets.slint";
+import { Programa, Estilo, Dialogo, Miniatura, Marco, BloqueVista, CeldaVista, CampoVista, Duda, FilaLote, Ajustes } from "tipos.slint";
+import { BotonBarra, Separador } from "controles.slint";
+import { VisorPagina, BarraPagina, TiraPaginas } from "pagina.slint";
+import { PanelTexto } from "resultado.slint";
+import { PanelCampos } from "campos.slint";
+import { Dialogos } from "dialogos.slint";
+
+export { Programa, Estilo, Dialogo, Miniatura, Marco, BloqueVista, CeldaVista, CampoVista, Duda, FilaLote, Ajustes }
+
+component Barra inherits Rectangle {
+    height: 58px;
+    background: Palette.alternate-background;
+    HorizontalLayout {
+        padding: 4px;
+        spacing: 2px;
+        alignment: start;
+        BotonBarra { icono: @image-url("iconos/abrir.svg"); texto: "Abrir"; activo: !Programa.ocupado; pulsado => { Programa.abrir(); } }
+        BotonBarra { icono: @image-url("iconos/guardar.svg"); texto: "Guardar"; activo: Programa.algo-reconocido; pulsado => { Programa.guardar(); } }
+        Separador { }
+        if !Programa.ocupado : BotonBarra { icono: @image-url("iconos/reconocer.svg"); texto: "Reconocer"; activo: Programa.abierto; pulsado => { Programa.reconocer-todo(); } }
+        if Programa.ocupado : BotonBarra { icono: @image-url("iconos/parar.svg"); texto: "Detener"; pulsado => { Programa.cancelar(); } }
+        BotonBarra { icono: @image-url("iconos/reconocer-pagina.svg"); texto: "Esta página"; activo: Programa.abierto && !Programa.ocupado; pulsado => { Programa.reconocer-pagina(); } }
+        BotonBarra { icono: @image-url("iconos/repasar.svg"); texto: Programa.dudas > 0 ? "Repasar (\{Programa.dudas})" : "Repasar"; activo: Programa.dudas > 0; pulsado => { Programa.empezar-repaso(); } }
+        Separador { }
+        BotonBarra { icono: @image-url("iconos/deshacer.svg"); texto: "Deshacer"; activo: Programa.puede-deshacer; pulsado => { Programa.deshacer(); } }
+        BotonBarra { icono: @image-url("iconos/rehacer.svg"); texto: "Rehacer"; activo: Programa.puede-rehacer; pulsado => { Programa.rehacer(); } }
+        Separador { }
+        BotonBarra { icono: @image-url("iconos/pdf.svg"); texto: "PDF"; activo: Programa.algo-reconocido && !Programa.ocupado; pulsado => { Programa.pedir-exportar(0); } }
+        BotonBarra { icono: @image-url("iconos/word.svg"); texto: "Word"; activo: Programa.algo-reconocido && !Programa.ocupado; pulsado => { Programa.pedir-exportar(1); } }
+        BotonBarra { icono: @image-url("iconos/excel.svg"); texto: "Excel"; activo: Programa.algo-reconocido && !Programa.ocupado; pulsado => { Programa.pedir-exportar(2); } }
+        Separador { }
+        BotonBarra { icono: @image-url("iconos/lote.svg"); texto: "Carpeta"; activo: !Programa.ocupado; pulsado => { Programa.abrir-lote(); } }
+        BotonBarra { icono: @image-url("iconos/ajustes.svg"); texto: "Ajustes"; activo: !Programa.ocupado; pulsado => { Programa.dialogo = Dialogo.ajustes; } }
+    }
+}
+
+component Pestana inherits Rectangle {
+    in property <string> texto;
+    in property <bool> actual;
+    callback pulsada();
+    horizontal-stretch: 1;
+    accessible-role: tab;
+    accessible-label: root.texto;
+    accessible-item-selected: root.actual;
+    accessible-action-default => { root.pulsada(); }
+    background: root.actual ? Palette.background : zona.has-hover ? Palette.foreground.with-alpha(0.05) : transparent;
+    Text { text: root.texto; color: Palette.foreground; font-weight: root.actual ? 600 : 400; }
+    Rectangle { y: 0; height: 2px; background: root.actual ? Palette.accent-background : transparent; }
+    zona := TouchArea { clicked => { root.pulsada(); } }
+}
+
+component Estado inherits Rectangle {
+    height: 26px;
+    background: Palette.alternate-background;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 12px;
+        Text {
+            horizontal-stretch: 1;
+            text: Programa.estado;
+            overflow: elide;
+            vertical-alignment: center;
+            color: Programa.es-error ? Estilo.error : Palette.foreground;
+            accessible-live-region: polite;
+        }
+        if Programa.ocupado : VerticalLayout {
+            alignment: center;
+            ProgressIndicator { width: 200px; progress: max(0, Programa.avance); indeterminate: Programa.avance < 0; }
+        }
+    }
+}
+
+export component Ventana inherits Window {
+    title: Programa.titulo;
+    icon: @image-url("iconos/programa.svg");
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 900px;
+    min-height: 560px;
+    background: Palette.background;
+    out property <length> ancho-panel: 420px;
+    property <bool> libre: Programa.dialogo == Dialogo.ninguno;
+
+    MenuBar {
+        Menu {
+            title: "Archivo";
+            MenuItem { title: "Abrir PDF o proyecto…"; shortcut: @keys(Control + O); enabled: root.libre && !Programa.ocupado; activated => { Programa.abrir(); } }
+            MenuItem { title: "Guardar proyecto"; shortcut: @keys(Control + S); enabled: root.libre && Programa.algo-reconocido; activated => { Programa.guardar(); } }
+            MenuItem { title: "Guardar proyecto como…"; enabled: root.libre && Programa.algo-reconocido; activated => { Programa.guardar-como(); } }
+            MenuSeparator { }
+            MenuItem { title: "Guardar como PDF con texto…"; enabled: root.libre && Programa.algo-reconocido && !Programa.ocupado; activated => { Programa.pedir-exportar(0); } }
+            MenuItem { title: "Exportar a Word…"; enabled: root.libre && Programa.algo-reconocido && !Programa.ocupado; activated => { Programa.pedir-exportar(1); } }
+            MenuItem { title: "Exportar tablas a Excel…"; enabled: root.libre && Programa.algo-reconocido && !Programa.ocupado; activated => { Programa.pedir-exportar(2); } }
+            MenuSeparator { }
+            MenuItem { title: "Convertir una carpeta…"; enabled: root.libre && !Programa.ocupado; activated => { Programa.abrir-lote(); } }
+            MenuSeparator { }
+            MenuItem { title: "Salir"; activated => { Programa.salir(); } }
+        }
+        Menu {
+            title: "Edición";
+            MenuItem { title: "Deshacer"; enabled: root.libre && Programa.puede-deshacer; activated => { Programa.deshacer(); } }
+            MenuItem { title: "Rehacer"; enabled: root.libre && Programa.puede-rehacer; activated => { Programa.rehacer(); } }
+            MenuSeparator { }
+            MenuItem { title: "Quitar bloque"; enabled: root.libre && Programa.hay-elegido; activated => { Programa.borrar-elegido(); } }
+            MenuItem { title: "Repasar palabras dudosas"; shortcut: @keys(F7); enabled: root.libre && Programa.dudas > 0; activated => { Programa.empezar-repaso(); } }
+            MenuSeparator { }
+            MenuItem { title: "Ajustes…"; enabled: root.libre && !Programa.ocupado; activated => { Programa.dialogo = Dialogo.ajustes; } }
+        }
+        Menu {
+            title: "Página";
+            MenuItem { title: "Reconocer todo"; shortcut: @keys(F5); enabled: root.libre && Programa.abierto && !Programa.ocupado; activated => { Programa.reconocer-todo(); } }
+            MenuItem { title: "Reconocer esta página"; shortcut: @keys(F6); enabled: root.libre && Programa.abierto && !Programa.ocupado; activated => { Programa.reconocer-pagina(); } }
+            MenuSeparator { }
+            MenuItem { title: "Página anterior"; shortcut: @keys(Control + PageUp); enabled: root.libre && Programa.pagina > 1; activated => { Programa.ir-a-pagina(Programa.pagina - 1); } }
+            MenuItem { title: "Página siguiente"; shortcut: @keys(Control + PageDown); enabled: root.libre && Programa.pagina < Programa.total-paginas; activated => { Programa.ir-a-pagina(Programa.pagina + 1); } }
+            MenuSeparator { }
+            MenuItem { title: "Acercar"; activated => { Programa.acercar(1.25); } }
+            MenuItem { title: "Alejar"; activated => { Programa.acercar(0.8); } }
+            MenuItem { title: "Página entera"; activated => { Programa.ajustar-pagina(); } }
+            MenuItem { title: "Ajustar al ancho"; activated => { Programa.ajustar-ancho(); } }
+        }
+        Menu {
+            title: "Ayuda";
+            MenuItem { title: "Acerca de Converitor"; activated => { Programa.dialogo = Dialogo.acerca; } }
+        }
+    }
+
+    DropArea {
+        enabled: root.libre && !Programa.ocupado;
+        can-drop(e) => { Programa.admite-archivo(e.data) ? DragAction.copy : DragAction.none }
+        dropped(e) => {
+            Programa.soltar-archivo(e.data);
+            return DragAction.copy;
+        }
+    }
+
+    FocusScope {
+        enabled: root.libre;
+        key-pressed(e) => {
+            if e.modifiers.control && !e.modifiers.shift && (e.text == "z" || e.text == "Z") {
+                Programa.deshacer();
+                return accept;
+            }
+            if e.modifiers.control && (e.text == "y" || e.text == "Y" || e.text == "z" || e.text == "Z") {
+                Programa.rehacer();
+                return accept;
+            }
+            if e.text == Key.Delete {
+                Programa.borrar-elegido();
+                return accept;
+            }
+            if e.text == Key.Escape {
+                Programa.dibujar = false;
+                Programa.elegir-bloque("");
+                return accept;
+            }
+            if e.text == Key.PageDown && Programa.pagina < Programa.total-paginas {
+                Programa.ir-a-pagina(Programa.pagina + 1);
+                return accept;
+            }
+            if e.text == Key.PageUp && Programa.pagina > 1 {
+                Programa.ir-a-pagina(Programa.pagina - 1);
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            Barra { }
+            Rectangle { height: 1px; background: Palette.border; }
+            HorizontalLayout {
+                vertical-stretch: 1;
+                if Programa.abierto : TiraPaginas { width: 136px; }
+                if Programa.abierto : Separador { }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    if Programa.abierto : BarraPagina { }
+                    if Programa.abierto : VisorPagina { vertical-stretch: 1; }
+                    if !Programa.abierto : Rectangle {
+                        background: Estilo.fondo-visor;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 14px;
+                            Text { text: "Abre un PDF o arrástralo hasta aquí"; font-size: 20px; horizontal-alignment: center; color: Palette.foreground; }
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 10px;
+                                Button { text: "Abrir PDF…"; primary: true; clicked => { Programa.abrir(); } }
+                                Button { text: "Convertir una carpeta…"; clicked => { Programa.abrir-lote(); } }
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    width: 5px;
+                    background: tirador.has-hover || tirador.pressed ? Palette.accent-background : Palette.border;
+                    tirador := TouchArea {
+                        mouse-cursor: ew-resize;
+                        moved => {
+                            root.ancho-panel = clamp(root.ancho-panel - (self.mouse-x - self.pressed-x), 300px, root.width - 500px);
+                        }
+                    }
+                }
+                VerticalLayout {
+                    width: root.ancho-panel;
+                    HorizontalLayout {
+                        height: 34px;
+                        Pestana { texto: "Texto"; actual: Programa.panel == 0; pulsada => { Programa.cambiar-panel(0); } }
+                        Pestana { texto: "Campos"; actual: Programa.panel == 1; pulsada => { Programa.cambiar-panel(1); } }
+                    }
+                    if Programa.panel == 0 : PanelTexto { vertical-stretch: 1; }
+                    if Programa.panel == 1 : PanelCampos { vertical-stretch: 1; }
+                }
+            }
+            Rectangle { height: 1px; background: Palette.border; }
+            Estado { }
+        }
+    }
+    Dialogos { }
+}

@@ -1,0 +1,29 @@
+[package]
+name = "ce-app"
+description = "Aplicación de escritorio: ver, reconocer, corregir, exportar y extraer campos de PDF"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+ce-aprendizaje.workspace = true
+ce-edicion.workspace = true
+ce-modelo.workspace = true
+ce-nucleo.workspace = true
+image.workspace = true
+rfd = "0.18"
+serde.workspace = true
+serde_json.workspace = true
+# Dibuja con la CPU: gasta poca memoria y funciona también sin tarjeta gráfica o por escritorio remoto.
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "raw-window-handle-06"] }
+
+[build-dependencies]
+slint-build = "1.19"
+winresource = "0.1"
+
+[[bin]]
+name = "converitor-app"
+path = "src/main.rs"

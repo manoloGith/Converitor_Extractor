@@ -1,0 +1,352 @@
+import { Palette, ListView, ScrollView, ComboBox, Button, LineEdit, CheckBox, SpinBox, ProgressIndicator, AboutSlint } from "std-widgets.slint";
+import { Programa, Estilo, Dialogo } from "tipos.slint";
+
+/// Ventana que se abre encima de la aplicación. Escape la cierra.
+component Marco inherits Rectangle {
+    in property <string> titulo;
+    in property <length> ancho: 460px;
+    in property <bool> cerrable: true;
+    callback cerrar();
+    cerrar => { Programa.dialogo = Dialogo.ninguno; }
+    background: #00000066;
+    TouchArea { scroll-event(e) => { accept } }
+    teclas := FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if e.text == Key.Escape && root.cerrable {
+                root.cerrar();
+                return accept;
+            }
+            reject
+        }
+        caja := Rectangle {
+            width: min(root.ancho, root.width - 32px);
+            height: min(contenido.preferred-height, root.height - 32px);
+            background: Palette.background;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Palette.border;
+            accessible-role: groupbox;
+            accessible-label: root.titulo;
+            contenido := VerticalLayout {
+                padding: 18px;
+                spacing: 12px;
+                Text { text: root.titulo; font-size: 17px; font-weight: 600; color: Palette.foreground; }
+                @children
+            }
+        }
+    }
+}
+
+component Parrafo inherits Text {
+    wrap: word-wrap;
+    color: Palette.foreground;
+}
+
+component Botones inherits HorizontalLayout {
+    spacing: 8px;
+    alignment: end;
+}
+
+component Contrasena inherits Marco {
+    titulo: "PDF protegido";
+    Parrafo { text: Programa.mensaje-dialogo; }
+    clave := LineEdit {
+        input-type: password;
+        placeholder-text: "Contraseña";
+        init => { self.focus(); }
+        accepted(t) => { Programa.abrir-con-contrasena(t); }
+    }
+    Botones {
+        Button { text: "Cancelar"; clicked => { root.cerrar(); } }
+        Button { text: "Abrir"; primary: true; clicked => { Programa.abrir-con-contrasena(clave.text); } }
+    }
+}
+
+component Repaso inherits Marco {
+    titulo: "Repasar palabras dudosas";
+    ancho: 640px;
+    property <int> turno: Programa.duda.turno;
+    changed turno => {
+        campo.text = Programa.duda.texto;
+        campo.focus();
+        campo.select-all();
+    }
+    HorizontalLayout {
+        Parrafo { text: "\{Programa.duda.numero} de \{Programa.duda.total}"; }
+        Parrafo { horizontal-alignment: right; text: "Página \{Programa.duda.pagina}"; }
+    }
+    Rectangle {
+        height: 110px;
+        background: white;
+        border-width: 1px;
+        border-color: Palette.border;
+        clip: true;
+        Image {
+            width: parent.width - 4px;
+            height: parent.height - 4px;
+            source: Programa.duda.imagen;
+            image-fit: contain;
+            accessible-role: none;
+        }
+    }
+    StyledText { text: Programa.duda.contexto; default-color: Palette.foreground; }
+    campo := LineEdit {
+        text: Programa.duda.texto;
+        font-size: 18px;
+        init => { self.focus(); self.select-all(); }
+        accepted(t) => { Programa.responder-duda(t); }
+    }
+    if Programa.duda.leida != "" : HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout { alignment: center; Parrafo { text: "La IA la ha cambiado. El OCR leyó:"; } }
+        Button { text: Programa.duda.leida; clicked => { Programa.responder-duda(Programa.duda.leida); } }
+        Rectangle { }
+    }
+    if Programa.duda.sugerencia != "" : HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout { alignment: center; Parrafo { text: "¿Quizá es…?"; } }
+        Button { text: Programa.duda.sugerencia; clicked => { Programa.responder-duda(Programa.duda.sugerencia); } }
+        Rectangle { }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Button { text: "Cerrar"; clicked => { root.cerrar(); } }
+        Rectangle { }
+        Button { text: "Anterior"; enabled: Programa.duda.numero > 1; clicked => { Programa.saltar-duda(-1); } }
+        Button { text: "Saltar"; enabled: Programa.duda.numero < Programa.duda.total; clicked => { Programa.saltar-duda(1); } }
+        Button { text: "Dar por buena"; primary: true; clicked => { Programa.responder-duda(campo.text); } }
+    }
+    Parrafo { font-size: 11px; text: "Intro da por bueno lo escrito y pasa a la siguiente. Cada corrección enseña a la IA."; }
+}
+
+component Exportar inherits Marco {
+    titulo: Programa.clase-exportar == 0 ? "Guardar como PDF con texto" : Programa.clase-exportar == 1 ? "Exportar a Word" : "Exportar tablas a Excel";
+    property <int> total: Programa.total-paginas;
+    if Programa.clase-exportar == 0 : modo-pdf := VerticalLayout {
+        spacing: 6px;
+        ComboBox {
+            model: ["El PDF original, con el texto añadido", "PDF/A, para archivar"];
+            current-index <=> root.modo;
+        }
+        Parrafo { font-size: 11px; text: "La página se ve igual y se puede buscar y copiar su texto."; }
+    }
+    in-out property <int> modo;
+    in-out property <int> paginas;
+    if Programa.clase-exportar == 1 : VerticalLayout {
+        spacing: 6px;
+        ComboBox {
+            model: ["Parecido al original", "Texto continuo, para editar"];
+            current-index <=> root.modo;
+        }
+    }
+    if Programa.clase-exportar == 2 : Parrafo { text: "Cada tabla irá en una hoja, con los números y las fechas listos para calcular."; }
+    ComboBox {
+        model: ["Todas las páginas reconocidas", "Solo la página actual"];
+        current-index <=> root.paginas;
+    }
+    resaltar := CheckBox {
+        visible: Programa.clase-exportar != 0;
+        text: "Resaltar las palabras dudosas";
+        checked: Programa.ajustes.resaltar;
+    }
+    Botones {
+        Button { text: "Cancelar"; clicked => { root.cerrar(); } }
+        Button {
+            text: "Guardar…";
+            primary: true;
+            clicked => {
+                root.cerrar();
+                Programa.exportar(Programa.clase-exportar, root.modo, resaltar.checked, root.paginas);
+            }
+        }
+    }
+}
+
+component Lote inherits Marco {
+    titulo: "Convertir una carpeta";
+    ancho: 720px;
+    cerrable: !Programa.lote-en-marcha;
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout { alignment: center; horizontal-stretch: 1; Text { text: "Origen: " + (Programa.carpeta-lote == "" ? "sin elegir" : Programa.carpeta-lote); overflow: elide; color: Palette.foreground; } }
+        Button { text: "Elegir…"; enabled: !Programa.lote-en-marcha; clicked => { Programa.elegir-carpeta-lote(); } }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout { alignment: center; horizontal-stretch: 1; Text { text: "Destino: " + (Programa.salida-lote == "" ? "sin elegir" : Programa.salida-lote); overflow: elide; color: Palette.foreground; } }
+        Button { text: "Elegir…"; enabled: !Programa.lote-en-marcha; clicked => { Programa.elegir-salida-lote(); } }
+    }
+    HorizontalLayout {
+        spacing: 14px;
+        pdf := CheckBox { text: "PDF con texto"; checked: true; enabled: !Programa.lote-en-marcha; }
+        word := CheckBox { text: "Word"; checked: true; enabled: !Programa.lote-en-marcha; }
+        excel := CheckBox { text: "Excel"; enabled: !Programa.lote-en-marcha; }
+        campos := CheckBox { text: "Extraer campos"; enabled: !Programa.lote-en-marcha; }
+        Rectangle { }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        subcarpetas := CheckBox { text: "Incluir subcarpetas"; enabled: !Programa.lote-en-marcha; }
+        Rectangle { }
+        if campos.checked : VerticalLayout { alignment: center; Parrafo { text: "Plantilla:"; } }
+        if campos.checked : ComboBox {
+            width: 240px;
+            enabled: !Programa.lote-en-marcha;
+            model: Programa.plantillas;
+            current-index <=> root.plantilla;
+        }
+    }
+    in-out property <int> plantilla;
+    Rectangle {
+        height: 240px;
+        vertical-stretch: 1;
+        border-width: 1px;
+        border-color: Palette.border;
+        ListView {
+            x: 1px; y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            for f in Programa.filas-lote : HorizontalLayout {
+                height: 26px;
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 9px; height: 9px; border-radius: 4.5px;
+                        border-width: 1px;
+                        border-color: f.estado == 0 ? Palette.border : transparent;
+                        background: f.estado == 1 ? Estilo.duda : f.estado == 2 ? #2e8b57 : f.estado == 3 ? #c0392b : transparent;
+                    }
+                }
+                Text { horizontal-stretch: 1; text: f.nombre; overflow: elide; vertical-alignment: center; color: Palette.foreground; }
+                Text { horizontal-stretch: 1; text: f.detalle; overflow: elide; vertical-alignment: center; horizontal-alignment: right; color: f.estado == 3 ? Estilo.error : Palette.foreground; }
+            }
+        }
+    }
+    if Programa.lote-en-marcha : ProgressIndicator { progress: Programa.avance; }
+    Parrafo { text: Programa.resumen-lote; visible: self.text != ""; }
+    HorizontalLayout {
+        spacing: 8px;
+        Button { text: "Abrir destino"; enabled: Programa.salida-lote != ""; clicked => { Programa.abrir-salida-lote(); } }
+        Rectangle { }
+        if !Programa.lote-en-marcha : Button { text: "Cerrar"; clicked => { root.cerrar(); } }
+        if Programa.lote-en-marcha : Button { text: "Detener"; clicked => { Programa.cancelar(); } }
+        Button {
+            text: "Convertir";
+            primary: true;
+            enabled: !Programa.lote-en-marcha && !Programa.ocupado && Programa.filas-lote.length > 0 && (pdf.checked || word.checked || excel.checked || campos.checked);
+            clicked => { Programa.empezar-lote(pdf.checked, word.checked, excel.checked, campos.checked, root.plantilla, subcarpetas.checked); }
+        }
+    }
+    changed con-subcarpetas => { Programa.empezar-lote(false, false, false, false, -1, self.con-subcarpetas); }
+    property <bool> con-subcarpetas: subcarpetas.checked;
+}
+
+component AjustesVista inherits Marco {
+    titulo: "Ajustes";
+    ancho: 520px;
+    GridLayout {
+        spacing: 10px;
+        Row {
+            Parrafo { text: "Reconocimiento"; vertical-alignment: center; }
+            consumo := ComboBox {
+                model: ["Completo: el más fiable", "Ligero: menos memoria", "Mínimo: sin IA de estructura"];
+                current-index: Programa.ajustes.consumo;
+            }
+        }
+        Row {
+            Parrafo { text: "Núcleos de CPU"; vertical-alignment: center; }
+            hilos := SpinBox { minimum: 1; maximum: 16; value: Programa.ajustes.hilos; }
+        }
+    }
+    forzar := CheckBox { text: "Leer siempre la imagen, aunque el PDF ya tenga texto"; checked: Programa.ajustes.forzar-ocr; }
+    corregir := CheckBox { text: "Corregir con la IA y aprender de mis cambios"; checked: Programa.ajustes.corregir; }
+    resaltar := CheckBox { text: "Resaltar las palabras dudosas al exportar"; checked: Programa.ajustes.resaltar; }
+    Rectangle { height: 1px; background: Palette.border; }
+    Parrafo { text: Programa.resumen-aprendido; }
+    Parrafo { font-size: 11px; text: "Lo aprendido, las plantillas y los ajustes se guardan en " + Programa.carpeta-datos + " y no salen de este equipo."; }
+    HorizontalLayout {
+        spacing: 8px;
+        Button { text: root.seguro ? "Sí, olvidar todo" : "Olvidar lo aprendido"; clicked => {
+            if root.seguro { Programa.olvidar(); }
+            root.seguro = !root.seguro;
+        } }
+        Rectangle { }
+        Button { text: "Cancelar"; clicked => { root.cerrar(); } }
+        Button {
+            text: "Guardar";
+            primary: true;
+            clicked => {
+                Programa.ajustes = {
+                    consumo: consumo.current-index,
+                    hilos: hilos.value,
+                    forzar-ocr: forzar.checked,
+                    corregir: corregir.checked,
+                    resaltar: resaltar.checked,
+                };
+                root.cerrar();
+                Programa.guardar-ajustes();
+            }
+        }
+    }
+    property <bool> seguro;
+}
+
+component Plantilla inherits Marco {
+    titulo: "Guardar plantilla";
+    Parrafo { text: "Guarda la posición de los recuadros para sacar los mismos datos de otros documentos iguales. Si ya existe una con ese nombre, se sustituye."; }
+    nombre := LineEdit {
+        text: Programa.plantillas.length > 0 && Programa.plantilla != Programa.plantillas[0] ? Programa.plantilla : "";
+        placeholder-text: "Por ejemplo, Factura de la luz";
+        init => { self.focus(); }
+        accepted(t) => { if t != "" { root.cerrar(); Programa.guardar-plantilla(t); } }
+    }
+    Botones {
+        Button { text: "Cancelar"; clicked => { root.cerrar(); } }
+        Button { text: "Guardar"; primary: true; enabled: nombre.text != ""; clicked => { root.cerrar(); Programa.guardar-plantilla(nombre.text); } }
+    }
+}
+
+component GuardarCambios inherits Marco {
+    titulo: "Hay cambios sin guardar";
+    Parrafo { text: "Guarda el proyecto para seguir otro día con las páginas reconocidas y tus correcciones. Lo que ya has exportado no se pierde."; }
+    Botones {
+        Button { text: "Cancelar"; clicked => { root.cerrar(); } }
+        Button { text: "No guardar"; clicked => { root.cerrar(); Programa.cerrar-con-cambios(1); } }
+        Button { text: "Guardar"; primary: true; clicked => { root.cerrar(); Programa.cerrar-con-cambios(0); } }
+    }
+}
+
+component Confirmar inherits Marco {
+    titulo: "¿Seguir?";
+    Parrafo { text: Programa.mensaje-dialogo; }
+    Botones {
+        Button { text: "Cancelar"; clicked => { root.cerrar(); } }
+        Button { text: "Seguir"; primary: true; clicked => { root.cerrar(); Programa.confirmar(); } }
+    }
+}
+
+component Acerca inherits Marco {
+    titulo: "Converitor " + Programa.version;
+    ancho: 480px;
+    Parrafo { text: "Reconoce el texto y la estructura de tus PDF y los pasa a PDF con texto, Word y Excel. Trabaja solo en este equipo: no envía nada a internet."; }
+    Parrafo { text: "Código abierto con licencia MIT\nhttps://github.com/manoloGith/Converitor_Extractor"; }
+    Parrafo { font-size: 11px; text: "Usa Pdfium, ONNX Runtime, los modelos de PaddleOCR y el vocabulario de wordfreq. Sus licencias están en el archivo LICENCIAS.txt que acompaña al programa."; }
+    Rectangle { height: 100px; AboutSlint { } }
+    Botones { Button { text: "Cerrar"; clicked => { root.cerrar(); } } }
+}
+
+export component Dialogos inherits Rectangle {
+    if Programa.dialogo == Dialogo.contrasena : Contrasena { }
+    if Programa.dialogo == Dialogo.repaso : Repaso { }
+    if Programa.dialogo == Dialogo.exportar : Exportar { }
+    if Programa.dialogo == Dialogo.lote : Lote { }
+    if Programa.dialogo == Dialogo.ajustes : AjustesVista { }
+    if Programa.dialogo == Dialogo.acerca : Acerca { }
+    if Programa.dialogo == Dialogo.plantilla : Plantilla { }
+    if Programa.dialogo == Dialogo.guardar-cambios : GuardarCambios { }
+    if Programa.dialogo == Dialogo.confirmar : Confirmar { }
+}

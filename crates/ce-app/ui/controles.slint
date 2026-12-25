@@ -1,0 +1,66 @@
+import { Palette } from "std-widgets.slint";
+
+/// Botón de la barra: icono con su nombre debajo.
+export component BotonBarra inherits Rectangle {
+    in property <image> icono;
+    in property <string> texto;
+    in property <bool> activo: true;
+    in property <bool> marcado;
+    callback pulsado();
+
+    border-radius: 4px;
+    background: !root.activo ? transparent : zona.pressed ? Palette.control-background.darker(0.15)
+        : root.marcado ? Palette.accent-background.with-alpha(0.25)
+        : zona.has-hover ? Palette.foreground.with-alpha(0.08) : transparent;
+    opacity: root.activo ? 1 : 0.4;
+    min-width: 58px;
+    height: 50px;
+    accessible-role: button;
+    accessible-label: root.texto;
+    accessible-enabled: root.activo;
+    accessible-action-default => { if root.activo { root.pulsado(); } }
+
+    VerticalLayout {
+        padding: 5px;
+        spacing: 2px;
+        HorizontalLayout {
+            alignment: center;
+            Image { source: root.icono; width: 22px; height: 22px; colorize: Palette.foreground; }
+        }
+        Text { text: root.texto; font-size: 11px; horizontal-alignment: center; color: Palette.foreground; }
+    }
+    zona := TouchArea {
+        enabled: root.activo;
+        clicked => { root.pulsado(); }
+    }
+}
+
+/// Botón pequeño solo con icono. Su nombre aparece al pasar por encima.
+export component BotonIcono inherits Rectangle {
+    in property <image> icono;
+    in property <string> texto;
+    in property <bool> activo: true;
+    callback pulsado();
+
+    width: 28px;
+    height: 28px;
+    border-radius: 4px;
+    background: !root.activo ? transparent : zona.has-hover ? Palette.foreground.with-alpha(0.1) : transparent;
+    opacity: root.activo ? 1 : 0.35;
+    accessible-role: button;
+    accessible-label: root.texto;
+    accessible-enabled: root.activo;
+    accessible-action-default => { if root.activo { root.pulsado(); } }
+
+    Image { source: root.icono; width: 18px; height: 18px; colorize: Palette.foreground; }
+    zona := TouchArea {
+        enabled: root.activo;
+        clicked => { root.pulsado(); }
+    }
+    Tooltip { text: @markdown("\{root.texto}"); }
+}
+
+export component Separador inherits Rectangle {
+    width: 1px;
+    background: Palette.border;
+}

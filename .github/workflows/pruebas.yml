@@ -30,7 +30,7 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: cargo-${{ matrix.sistema }}-${{ hashFiles('Cargo.lock') }}
+          key: cargo-${{ matrix.sistema }}-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
       - uses: actions/cache@v6
         with:
           path: runtime
@@ -43,9 +43,18 @@ jobs:
         run: cargo run --release --locked -p ce-cli -- --runtime runtime preparar
       - name: Pruebas con PDF
         run: cargo test --release --locked -p ce-nucleo --test pdf_de_prueba -- --ignored --test-threads 1
+      - name: Preparar la carpeta portable
+        if: runner.os == 'Windows'
+        run: python herramientas/empaquetar.py --runtime runtime --salida dist
+      - name: Comprobar que la carpeta portable funciona sola
+        if: runner.os == 'Windows'
+        run: |
+          dist/Converitor/converitor-consola.exe analizar pruebas/pdf/factura_escaneado.pdf --salida comprobacion
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (-not (Select-String -Path comprobacion/texto.txt -Pattern "B12345674" -Quiet)) { exit 1 }
       - name: Guardar el programa de Windows
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v7
         with:
-          name: converitor-windows
-          path: target/release/converitor.exe
+          name: Converitor-Windows
+          path: dist
