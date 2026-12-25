@@ -2,7 +2,7 @@
 
 use crate::{BloqueVista, CeldaVista, Marco};
 use ce_edicion::{Sitio, es_dudosa, texto_editable};
-use ce_modelo::{Alineacion, Bloque, Linea, Pagina, Rect, TipoBloque};
+use ce_modelo::{Alineacion, Bloque, Linea, Pagina, Palabra, Rect, TipoBloque, Tramo, tramos_parrafo};
 use slint::{Image, ModelRc, Rgb8Pixel, SharedPixelBuffer, StyledText, VecModel};
 
 /// Mismo orden que `Estilo.tipos` en la interfaz.
@@ -75,45 +75,47 @@ fn escapar(t: &str, salida: &mut String) {
     }
 }
 
-/// El renglón siguiente continúa la frase: su primera palabra ya no cabía en este.
-fn sigue(l: &Linea, siguiente: &Linea, derecha: f32) -> bool {
-    siguiente.palabras.first().is_some_and(|w| l.caja.derecha() + w.caja.ancho + 0.2 * l.caja.alto > derecha)
+/// Texto con algunas palabras señaladas en otro color y subrayadas.
+fn con_marcas(tramos: &[Tramo], negrita: bool, marcar: impl Fn(usize, &Palabra) -> bool) -> StyledText {
+    let mut md = String::new();
+    for (i, t) in tramos.iter().enumerate() {
+        match t.separador {
+            Some('\n') => md.push_str("\\\n"),
+            Some(c) => md.push(c),
+            None => {}
+        }
+        let marcada = marcar(i, t.palabra);
+        let fuerte = negrita || t.palabra.estilo.as_ref().is_some_and(|e| e.negrita);
+        md.push_str(if fuerte { "**" } else { "" });
+        md.push_str(if marcada { "<font color='#c77700'><u>" } else { "" });
+        escapar(t.texto, &mut md);
+        md.push_str(if marcada { "</u></font>" } else { "" });
+        md.push_str(if fuerte { "**" } else { "" });
+    }
+    StyledText::from_markdown(&md).unwrap_or_else(|_| {
+        let texto: String = tramos.iter().flat_map(|t| t.separador.into_iter().chain(t.texto.chars())).collect();
+        StyledText::from_plain_text(&texto)
+    })
 }
 
-/// Texto con las palabras señaladas en otro color y subrayadas.
-///
-/// En un párrafo que llega hasta `derecha`, los renglones van seguidos para que
-/// se ajusten al ancho del panel.
-fn con_marcas(lineas: &[Linea], negrita: bool, derecha: Option<f32>, marcar: impl Fn(usize, usize) -> bool) -> StyledText {
-    let mut md = String::new();
-    for (i, l) in lineas.iter().enumerate() {
-        if i > 0 {
-            let seguido = derecha.is_some_and(|d| sigue(&lineas[i - 1], l, d));
-            let guion = md.ends_with('-');
-            md.push_str(if !seguido { "\\\n" } else if guion { "" } else { " " });
-        }
-        for (j, w) in l.palabras.iter().enumerate() {
-            if j > 0 {
-                md.push(' ');
-            }
-            let marcada = marcar(i, j);
-            let fuerte = negrita || w.estilo.as_ref().is_some_and(|e| e.negrita);
-            md.push_str(if fuerte { "**" } else { "" });
-            md.push_str(if marcada { "<font color='#c77700'><u>" } else { "" });
-            escapar(&w.texto, &mut md);
-            md.push_str(if marcada { "</u></font>" } else { "" });
-            md.push_str(if fuerte { "**" } else { "" });
+/// Las palabras con cada renglón en el suyo.
+fn por_renglones(lineas: &[Linea]) -> Vec<Tramo<'_>> {
+    let mut v: Vec<Tramo> = Vec::new();
+    for (linea, l) in lineas.iter().enumerate() {
+        for (j, palabra) in l.palabras.iter().enumerate() {
+            let separador = (!v.is_empty()).then_some(if j == 0 { '\n' } else { ' ' });
+            v.push(Tramo { separador, texto: &palabra.texto, palabra, linea });
         }
     }
-    StyledText::from_markdown(&md).unwrap_or_else(|_| StyledText::from_plain_text(&texto_editable(lineas)))
+    v
 }
 
 pub fn contexto(l: &Linea, palabra: usize) -> StyledText {
-    con_marcas(std::slice::from_ref(l), false, None, |_, j| j == palabra)
+    con_marcas(&por_renglones(std::slice::from_ref(l)), false, |i, _| i == palabra)
 }
 
-fn con_dudas(lineas: &[Linea], negrita: bool, derecha: Option<f32>) -> StyledText {
-    con_marcas(lineas, negrita, derecha, |i, j| es_dudosa(&lineas[i].palabras[j]))
+fn con_dudas(tramos: &[Tramo], negrita: bool) -> StyledText {
+    con_marcas(tramos, negrita, |_, w| es_dudosa(w))
 }
 
 /// Lo que está elegido en la página.
@@ -143,7 +145,7 @@ pub fn bloque(b: &Bloque, eleccion: &Eleccion, ancho_panel: f32) -> BloqueVista 
         nivel: b.nivel.unwrap_or(2).into(),
         alineacion: numero_de_alineacion(b.alineacion),
         texto: texto_editable(&b.lineas).into(),
-        vista: con_dudas(&b.lineas, b.tipo == TipoBloque::Titulo, seguido.then(|| b.caja.derecha())),
+        vista: con_dudas(&if seguido { tramos_parrafo(&b.lineas) } else { por_renglones(&b.lineas) }, b.tipo == TipoBloque::Titulo),
         elegido,
         alto_tabla,
         celdas: modelo(celdas),
@@ -203,7 +205,7 @@ fn celdas(b: &Bloque, elegida: Option<usize>, ancho: f32) -> (Vec<CeldaVista>, f
             y: y(c.fila),
             alto: y(c.fila + c.filas_unidas) - y(c.fila),
             texto: texto.into(),
-            vista: con_dudas(&c.lineas, false, None),
+            vista: con_dudas(&por_renglones(&c.lineas), false),
             elegida: elegida == Some(i),
             alineacion: numero_de_alineacion(c.alineacion),
         })
@@ -222,7 +224,6 @@ pub fn eleccion_de(s: &Sitio) -> Eleccion {
 #[cfg(test)]
 mod pruebas {
     use super::*;
-    use ce_modelo::Palabra;
 
     #[test]
     fn el_markdown_no_altera_el_texto() {
@@ -236,8 +237,8 @@ mod pruebas {
         escapar(raros, &mut md);
         assert!(StyledText::from_markdown(&md).is_ok());
         // Si el Markdown no se entendiera, saldría como texto plano y sería igual a este.
-        assert_ne!(con_marcas(&[l.clone(), l.clone()], true, None, |_, _| true), StyledText::from_plain_text(&format!("{raros}\n{raros}")));
-        let sin = con_marcas(std::slice::from_ref(&l), false, None, |_, _| false);
+        assert_ne!(con_marcas(&por_renglones(&[l.clone(), l.clone()]), true, |_, _| true), StyledText::from_plain_text(&format!("{raros}\n{raros}")));
+        let sin = con_marcas(&por_renglones(std::slice::from_ref(&l)), false, |_, _| false);
         assert_eq!(format!("{sin:?}").contains("**"), false);
     }
 
