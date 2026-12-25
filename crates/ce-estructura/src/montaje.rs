@@ -46,7 +46,10 @@ pub fn montar(entrada: EntradaPagina) -> PaginaMontada {
         // La cuadrícula de un gráfico casi no tiene texto dentro.
         let es_dibujo = con_texto * 2 < tabla.celdas.len()
             && zonas.iter().any(|z| z.tipo == TipoZona::Imagen && caja.dentro_de(&z.caja) > 0.8);
-        if es_dibujo || con_texto < 2 {
+        // Una sola fila puede ser texto resaltado o un rótulo: ha de verla también el modelo.
+        let vista = zonas.iter().any(|z| z.tipo == TipoZona::Tabla && caja.dentro_de(&z.caja) > 0.5);
+        let dudosa = tabla.filas == 1 && !zonas.is_empty() && !vista;
+        if es_dibujo || dudosa || con_texto < 2 {
             resto.extend(tabla.celdas.into_iter().flat_map(|c| c.lineas).flat_map(|l| l.palabras));
             continue;
         }
@@ -103,6 +106,7 @@ pub fn montar(entrada: EntradaPagina) -> PaginaMontada {
     bloques.extend(parrafos_sueltos(sueltas, cuerpo, alto));
 
     let (mut bloques, columnas) = ordenar(bloques, ancho, alto);
+    revisar_notas(&mut bloques);
     marcar_listas(&mut bloques);
     let cuerpo_pagina = Rect::envolver(bloques.iter().filter(|b| !b.tipo.es_marginal()).map(|b| &b.caja))
         .unwrap_or(Rect { x: 0.0, y: 0.0, ancho, alto });
@@ -319,6 +323,20 @@ fn parrafos_sueltos(palabras: Vec<Palabra>, cuerpo: f32, alto_pagina: f32) -> Ve
         .collect()
 }
 
+/// Una nota al pie con texto normal por debajo no es una nota al pie.
+fn revisar_notas(bloques: &mut [Bloque]) {
+    let cuerpo: Vec<Rect> = bloques
+        .iter()
+        .filter(|b| matches!(b.tipo, TipoBloque::Parrafo | TipoBloque::Titulo | TipoBloque::Tabla | TipoBloque::Lista))
+        .map(|b| b.caja)
+        .collect();
+    for b in bloques.iter_mut().filter(|b| b.tipo == TipoBloque::NotaPie) {
+        if cuerpo.iter().any(|c| c.y >= b.caja.abajo() && c.solape_x(&b.caja) > 0.3 * b.caja.ancho) {
+            b.tipo = TipoBloque::Parrafo;
+        }
+    }
+}
+
 /// Convierte en listas los párrafos con viñetas o números y une los seguidos.
 fn marcar_listas(bloques: &mut Vec<Bloque>) {
     let empieza = |b: &Bloque| {
@@ -330,7 +348,7 @@ fn marcar_listas(bloques: &mut Vec<Bloque>) {
             b.tipo = TipoBloque::Lista;
             if let Some(a) = salida.last_mut()
                 && a.tipo == TipoBloque::Lista
-                && (a.caja.x - b.caja.x).abs() < 10.0
+                && (a.caja.x - b.caja.x).abs() < 25.0
                 && b.caja.y - a.caja.abajo() < 2.0 * b.lineas[0].caja.alto
             {
                 a.caja = a.caja.union(&b.caja);
@@ -382,6 +400,25 @@ mod pruebas {
         assert_eq!(tipos, [TipoBloque::Titulo, TipoBloque::Parrafo, TipoBloque::Lista, TipoBloque::Pie]);
         assert_eq!(b[1].texto(), "Primera línea del texto que sigue y segunda línea del párrafo.");
         assert_eq!(b[2].texto(), "• uno\n• dos");
+    }
+
+    #[test]
+    fn une_los_apartados_romanos_en_una_lista() {
+        let renglones = ["I. Copia del título;", "II. Copia de la cédula;", "III.- Identificación."];
+        let p = renglones.iter().enumerate().flat_map(|(i, t)| texto(t, 60.0 - 4.0 * i as f32, 100.0 + 15.0 * i as f32, 10.0));
+        let b = montar(entrada(p.collect(), vec![])).bloques;
+        assert_eq!(b.iter().map(|b| (b.tipo, b.elementos_lista().len())).collect::<Vec<_>>(), [(TipoBloque::Lista, 3)]);
+    }
+
+    #[test]
+    fn una_nota_con_texto_debajo_es_un_parrafo() {
+        let zona = |tipo, y: f32| Zona { tipo, caja: Rect::desde_bordes(48.0, y, 300.0, y + 14.0), confianza: 0.9 };
+        let mut p = texto("Pago antes del curso", 50.0, 402.0, 10.0);
+        p.extend(texto("Entidad y cuenta de ingreso", 50.0, 502.0, 10.0));
+        p.extend(texto("Nota de verdad", 50.0, 702.0, 10.0));
+        let zonas = vec![zona(TipoZona::NotaPie, 400.0), zona(TipoZona::Texto, 500.0), zona(TipoZona::NotaPie, 700.0)];
+        let tipos: Vec<_> = montar(entrada(p, zonas)).bloques.iter().map(|b| b.tipo).collect();
+        assert_eq!(tipos, [TipoBloque::Parrafo, TipoBloque::Parrafo, TipoBloque::NotaPie]);
     }
 
     #[test]

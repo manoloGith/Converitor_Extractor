@@ -1,0 +1,60 @@
+//! Vocabulario general de español con la frecuencia de uso de cada palabra.
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+/// Una palabra por línea y su frecuencia: `-100 · log10(f)`. Ver `datos/LICENCIA.md`.
+static DATOS: &str = include_str!("../datos/vocabulario.txt");
+
+/// Frecuencia, en log10, que se da a lo que no está en el vocabulario.
+pub const DESCONOCIDA: f32 = -8.0;
+
+/// Frecuencia de uso en log10 de una palabra en minúsculas: `de` ≈ -1, `acetato` = -6.
+pub fn frecuencia(palabra: &str) -> Option<f32> {
+    static LEXICO: OnceLock<HashMap<&str, u16>> = OnceLock::new();
+    let lexico = LEXICO.get_or_init(|| {
+        DATOS.lines().filter_map(|l| l.split_once(' ')).filter_map(|(p, n)| Some((p, n.parse().ok()?))).collect()
+    });
+    lexico.get(palabra).map(|&n| f32::from(n) / -100.0)
+}
+
+/// Palabras cortas que de verdad se usan solas. Las demás de una a tres letras
+/// del vocabulario son sobre todo siglas y trozos.
+const CORTAS: &[&str] = &[
+    "a", "al", "con", "de", "del", "e", "el", "en", "es", "ese", "fue", "ha", "la", "las", "le", "les", "lo", "los",
+    "más", "mi", "ni", "no", "o", "por", "que", "se", "ser", "si", "sin", "son", "su", "sus", "tal", "un", "una", "uno",
+    "y", "ya",
+];
+
+/// Dónde podría faltar un espacio: `deDesarrollo` → 2, `ESTADOINTERINA` → 6.
+///
+/// Da la posición, en letras, y lo corrientes que son las dos partes (log10).
+/// Es solo una sospecha: hay que confirmarla viendo si en la imagen hay un hueco.
+pub fn cortes(palabra: &str) -> Vec<(usize, f32)> {
+    let letras: Vec<char> = palabra.to_lowercase().chars().collect();
+    let texto = |r: &[char]| r.iter().collect::<String>();
+    if letras.len() < 4 || !letras.iter().all(|c| c.is_alphabetic()) || frecuencia(&texto(&letras)).is_some() {
+        return Vec::new();
+    }
+    let valor = |parte: &[char]| {
+        let parte = texto(parte);
+        let f = frecuencia(&parte)?;
+        let vale = if parte.chars().count() <= 3 { CORTAS.contains(&parte.as_str()) } else { f > -6.2 };
+        vale.then_some(f)
+    };
+    (1..letras.len()).filter_map(|i| Some((i, valor(&letras[..i])? + valor(&letras[i..])?))).collect()
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn sospecha_donde_falta_un_espacio() {
+        let posiciones = |p| cortes(p).into_iter().map(|(i, _)| i).collect::<Vec<_>>();
+        assert_eq!(posiciones("deDesarrollo"), [2]);
+        assert!(posiciones("ESTADOINTERINA").contains(&6));
+        assert!(cortes("desarrollo").is_empty(), "existe");
+        assert!(cortes("Sacatepéquez").is_empty(), "no se parte en palabras conocidas");
+    }
+}

@@ -221,6 +221,8 @@ pub fn tabla_sin_bordes(caja: Rect, palabras: Vec<Palabra>) -> Result<Tabla, Vec
             tapan.count() <= permitidas
         })
         .collect();
+    // Un hueco que se repite en muchas filas no es un espacio normal, aunque sea estrecho.
+    let minimo = alto * if lineas.len() >= 4 { 0.45 } else { 0.7 };
     let mut cortes = Vec::new();
     let mut i = 0;
     while i < pasos {
@@ -229,7 +231,7 @@ pub fn tabla_sin_bordes(caja: Rect, palabras: Vec<Palabra>) -> Result<Tabla, Vec
             i += 1;
         }
         // Los márgenes exteriores no separan columnas.
-        if inicio > 0 && i < pasos && (i - inicio) as f32 >= 0.7 * alto {
+        if inicio > 0 && i < pasos && (i - inicio) as f32 >= minimo {
             cortes.push(caja.x + (inicio + i) as f32 / 2.0);
         }
         i = i.max(inicio) + 1;

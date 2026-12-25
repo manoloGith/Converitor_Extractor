@@ -289,11 +289,21 @@ pub fn es_marca_lista(palabra: &str) -> bool {
     if matches!(palabra, "•" | "·" | "●" | "○" | "▪" | "■" | "◦" | "-" | "–" | "—" | "*" | "➢" | "✓") {
         return true;
     }
+    // «-Un trabajador»: el guion pegado a la primera palabra.
+    if palabra.strip_prefix('-').is_some_and(|r| r.chars().next().is_some_and(char::is_alphabetic)) {
+        return true;
+    }
+    // «1.-» es habitual en contratos y convocatorias.
+    let palabra = palabra.strip_suffix('-').unwrap_or(palabra);
     let Some(cuerpo) = palabra.strip_suffix([')', '.']) else { return false };
     let cuerpo = cuerpo.strip_prefix('(').unwrap_or(cuerpo);
     let numero = !cuerpo.is_empty() && cuerpo.len() <= 2 && cuerpo.bytes().all(|b| b.is_ascii_digit());
     let letra = cuerpo.len() == 1 && cuerpo.bytes().all(|b| b.is_ascii_lowercase());
-    numero || letra
+    // «C.», «D.» o «L.» son iniciales antes que números romanos.
+    let romano = cuerpo.len() <= 5
+        && cuerpo.starts_with(['I', 'V', 'X'])
+        && cuerpo.bytes().all(|b| b"IVX".contains(&b));
+    numero || letra || romano
 }
 
 impl Pagina {

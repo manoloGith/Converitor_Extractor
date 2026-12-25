@@ -39,32 +39,41 @@ fn recuerda_una_palabra_y_conserva_los_signos() {
 }
 
 #[test]
-fn generaliza_una_confusion_a_palabras_conocidas() {
-    let mut p = Perfil::default();
-    p.observar(["gobierno", "eterno"]);
-    p.aprender_palabra("modemo", "moderno");
-    assert_eq!(p.corregir("gobiemo", 0.9), None, "con un solo ejemplo no basta");
-    p.aprender_palabra("intemo", "interno");
+fn la_base_corrige_palabras_que_nadie_ha_corregido() {
+    let p = Perfil::con_base();
     assert_eq!(p.corregir("gobiemo", 0.9).as_deref(), Some("gobierno"));
     assert_eq!(p.corregir("Gobiemo.", 0.9).as_deref(), Some("Gobierno."));
-    assert_eq!(p.corregir("gobiemo", 0.99), None, "lectura segura");
-    assert_eq!(p.corregir("extremo", 0.9), None, "no hay una palabra conocida");
+    assert_eq!(p.corregir("caracterIsticas", 0.9).as_deref(), Some("características"));
+    for bien in ["extremo", "Administracion", "Yáñez", "casa", "RESOLUCION"] {
+        assert_eq!(p.corregir(bien, 0.95), None, "{bien}");
+    }
+}
+
+#[test]
+fn el_usuario_le_ensena_una_confusion_nueva() {
+    let mut p = Perfil::con_base();
+    let corrige = |p: &Perfil| p.corregir("wesa", 0.95);
+    assert_eq!(corrige(&p), None);
+    for (leida, correcta) in [("wano", "mano"), ("wadre", "madre"), ("wayor", "mayor"), ("wundo", "mundo")] {
+        p.aprender_palabra(leida, correcta, 0.95);
+    }
+    assert_eq!(corrige(&p).as_deref(), Some("mesa"));
 }
 
 #[test]
 fn nunca_cambia_cifras_ni_palabras_que_existen() {
     let mut p = Perfil::default();
-    assert!(!p.aprender_palabra("8028", "28028"));
+    assert!(!p.aprender_palabra("8028", "28028", 0.9));
     assert_eq!(p.corregir("8028", 0.5), None);
     p.observar(["casa"]);
-    p.aprender_palabra("casa", "caza");
+    p.aprender_palabra("casa", "caza", 0.9);
     assert_eq!(p.corregir("casa", 0.5), None);
 }
 
 #[test]
 fn deshacer_una_correccion_la_desactiva() {
     let mut p = Perfil::default();
-    p.aprender_palabra("Yanez", "Yáñez");
+    p.aprender_palabra("Yanez", "Yáñez", 0.9);
     let mut leido = parrafo("señor Yanez aquí");
     p.aplicar(&mut leido);
     assert_eq!(leido.texto(), "señor Yáñez aquí");
@@ -96,10 +105,10 @@ fn sin_cambios_no_aprende_y_el_archivo_se_recupera() {
     p.aprender(&parrafo("texto sin revisar"), &parrafo("texto sin revisar"));
     assert_eq!(p, Perfil::default());
 
-    p.aprender_palabra("Ecologia", "Ecología");
+    p.aprender_palabra("Ecologia", "Ecología", 0.9);
     let carpeta = std::env::temp_dir().join(format!("ce-perfil-{}", std::process::id()));
     let ruta = carpeta.join("a.perfil.json");
-    assert_eq!(Perfil::cargar(&ruta).unwrap(), Perfil::default());
+    assert_eq!(Perfil::cargar(&ruta).unwrap(), Perfil::con_base());
     p.guardar(&ruta).unwrap();
     assert_eq!(Perfil::cargar(&ruta).unwrap().corregir("Ecologia", 1.0).as_deref(), Some("Ecología"));
     fs::remove_dir_all(carpeta).unwrap();

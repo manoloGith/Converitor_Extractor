@@ -55,7 +55,7 @@ fn aspecto(b: &Bloque, pagina: &Pagina) -> Vec<f32> {
 }
 
 /// Tipo aprendido para un bloque, solo si es distinto del detectado.
-pub fn predecir(ejemplos: &[EjemploTipo], b: &Bloque, pagina: &Pagina) -> Option<TipoBloque> {
+pub fn predecir(ejemplos: &[&EjemploTipo], b: &Bloque, pagina: &Pagina) -> Option<TipoBloque> {
     if ejemplos.is_empty() || !es_texto(b.tipo) {
         return None;
     }

@@ -12,6 +12,8 @@
 //! Los modelos se cargan la primera vez que hacen falta: un PDF digital sin
 //! imágenes no llega a cargar el OCR.
 
+mod espacios;
+
 use ce_aprendizaje::{Aprendido, Perfil};
 use ce_estructura::imagen::{buscar_segmentos, enderezar, estimar_inclinacion};
 use ce_estructura::{DetectorDocLayout, DetectorZonas, EntradaPagina, SinDetector, Zona, montar};
@@ -59,7 +61,10 @@ pub struct Config {
     pub consumo: Consumo,
     /// Hilos de CPU que puede usar cada modelo.
     pub hilos: usize,
-    /// Archivo donde se guarda lo aprendido. Sin él, no se aprende.
+    /// Corrige el texto y los tipos de bloque con lo aprendido.
+    pub corregir: bool,
+    /// Archivo con lo aprendido del usuario, que se suma a lo que trae el
+    /// programa. Sin él, lo que se aprenda se pierde al cerrar.
     pub perfil: Option<PathBuf>,
 }
 
@@ -67,7 +72,13 @@ impl Config {
     /// Configuración normal, que usa como mucho la mitad de la CPU.
     pub fn en(carpeta: impl Into<PathBuf>) -> Self {
         let nucleos = std::thread::available_parallelism().map_or(2, |n| n.get());
-        Self { carpeta: carpeta.into(), consumo: Consumo::Normal, hilos: (nucleos / 2).clamp(1, 4), perfil: None }
+        Self {
+            carpeta: carpeta.into(),
+            consumo: Consumo::Normal,
+            hilos: (nucleos / 2).clamp(1, 4),
+            corregir: true,
+            perfil: None,
+        }
     }
 }
 
@@ -101,7 +112,7 @@ pub struct Nucleo {
 
 impl Nucleo {
     pub fn nuevo(config: Config) -> Result<Self, ErrorNucleo> {
-        let perfil = config.perfil.as_ref().map(Perfil::cargar).transpose()?.unwrap_or_default();
+        let perfil = config.perfil.as_ref().map(Perfil::cargar).transpose()?.unwrap_or_else(Perfil::con_base);
         Ok(Self {
             lector: LectorPdf::nuevo(&config.carpeta)?,
             ocr: OnceLock::new(),
@@ -215,11 +226,14 @@ impl Nucleo {
     }
 
     fn usar_aprendizaje(&self, doc: &mut Documento) -> Result<(), ErrorNucleo> {
-        let Some(ruta) = &self.config.perfil else { return Ok(()) };
+        if !self.config.corregir {
+            return Ok(());
+        }
         let mut perfil = self.perfil();
         if perfil.aplicar(doc) {
             ce_estructura::numerar(doc);
         }
+        let Some(ruta) = &self.config.perfil else { return Ok(()) };
         // El texto digital está bien escrito: sirve de vocabulario para el OCR.
         let digitales = doc.paginas.iter().filter(|p| p.origen == OrigenTexto::Digital);
         let palabras: Vec<&str> =
@@ -319,11 +333,10 @@ impl Nucleo {
     }
 
     fn leer(&self, imagen: &RgbImage, escala: f32) -> Result<Vec<Palabra>, ErrorNucleo> {
-        let lineas = self.ocr()?.reconocer(imagen)?;
+        let leidas = self.ocr()?.reconocer(imagen)?.into_iter().flat_map(|l| l.palabras).collect();
         let a_puntos = 1.0 / escala;
-        Ok(lineas
+        Ok(espacios::separar_pegadas(imagen, leidas)
             .into_iter()
-            .flat_map(|l| l.palabras)
             .map(|p| Palabra { caja: p.caja.escalar(a_puntos), ..p })
             .collect())
     }

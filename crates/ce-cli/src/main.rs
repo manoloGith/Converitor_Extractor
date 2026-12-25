@@ -62,9 +62,12 @@ struct Analizar {
     /// Archivo con lo aprendido
     #[arg(long)]
     perfil: Option<PathBuf>,
-    /// No usa ni guarda lo aprendido
+    /// No usa ni guarda lo aprendido de tus correcciones
     #[arg(long, conflicts_with = "perfil")]
     sin_perfil: bool,
+    /// Deja el texto tal como lo lee el OCR
+    #[arg(long, conflicts_with = "perfil")]
+    sin_corregir: bool,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -144,7 +147,8 @@ fn analizar(runtime: PathBuf, a: Analizar) -> Resultado {
         NivelConsumo::Normal => Consumo::Normal,
     };
     config.hilos = a.hilos.unwrap_or(config.hilos);
-    config.perfil = match (a.sin_perfil, a.perfil) {
+    config.corregir = !a.sin_corregir;
+    config.perfil = match (a.sin_perfil || a.sin_corregir, a.perfil) {
         (true, _) => None,
         (false, Some(p)) => Some(p),
         (false, None) => Some(perfil_por_defecto()?),

@@ -198,6 +198,31 @@ fn a_latino(c: char) -> char {
         '、' => ',',
         '。' => '.',
         '\u{2019}' => '\'',
+        // Letras de otros idiomas que el modelo confunde con las españolas.
+        'ł' | 'ĺ' | 'ľ' => 'l',
+        'Ł' => 'L',
+        'ş' | 'ș' | 'ś' => 's',
+        'Ş' | 'Ș' | 'Ś' => 'S',
+        'ġ' | 'ğ' => 'g',
+        'Ġ' | 'Ğ' => 'G',
+        'ţ' | 'ț' | 'ť' => 't',
+        'ń' | 'ň' => 'ñ',
+        'Ń' | 'Ň' => 'Ñ',
+        'ā' | 'ă' | 'ą' => 'a',
+        'ę' | 'ė' => 'e',
+        'į' => 'i',
+        'Ā' | 'Ă' | 'Ą' => 'A',
+        'ē' | 'ĕ' | 'ě' => 'é',
+        'Ē' | 'Ĕ' | 'Ė' | 'Ę' | 'Ě' => 'É',
+        'ī' | 'ĭ' => 'í',
+        'Ī' | 'Ĭ' | 'Į' | 'İ' => 'Í',
+        'ı' => 'i',
+        'ō' | 'ŏ' | 'ő' => 'ó',
+        'Ō' | 'Ŏ' | 'Ő' => 'Ó',
+        'ū' | 'ŭ' | 'ů' | 'ű' => 'ú',
+        'Ū' | 'Ŭ' | 'Ů' | 'Ű' => 'Ú',
+        'û' => 'ü',
+        'Û' => 'Ü',
         // Un ideograma en un texto en español es una mancha mal leída.
         '\u{3001}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' => ' ',
         _ => c,
@@ -226,7 +251,23 @@ fn normalizar(palabra: &str) -> String {
         '“' if i > 0 && letras[i - 1] != '(' && letras[i + 1..].iter().all(|c| !c.is_alphanumeric()) => '”',
         _ => c,
     };
-    letras.iter().enumerate().map(arreglar).collect()
+    let arreglada: String = letras.iter().enumerate().map(arreglar).collect();
+    if es_mayuscula_mal_leida(&letras) { arreglada.to_uppercase() } else { arreglada }
+}
+
+/// «CONOCIMIENTOs», «ARTicULO»: una minúscula con la misma forma que la mayúscula.
+fn es_mayuscula_mal_leida(letras: &[char]) -> bool {
+    let mayusculas = letras.iter().filter(|c| c.is_uppercase()).count();
+    let minusculas: Vec<char> = letras.iter().copied().filter(|c| c.is_lowercase()).collect();
+    // «ONGs» y «PDFs» son siglas en plural.
+    let siglas = minusculas == ['s'] && letras.len() <= 5;
+    !siglas
+        && mayusculas + minusculas.len() == letras.iter().filter(|c| c.is_alphanumeric()).count()
+        && !letras.contains(&'/')
+        && !minusculas.is_empty()
+        && mayusculas >= 3
+        && mayusculas > minusculas.len()
+        && minusculas.iter().all(|c| "cijkopsuvwxzíóú".contains(*c))
 }
 
 #[cfg(test)]

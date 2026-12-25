@@ -1,0 +1,102 @@
+//! Pasa por el núcleo los PDF de `pruebas/pdf`: el digital, uno bien escaneado
+//! y otro malo de cada documento, que deben dar el mismo resultado.
+//!
+//! Necesita las bibliotecas y los modelos (`converitor preparar`), así que se
+//! lanza aparte: `cargo test --release -p ce-nucleo -- --ignored`.
+//! Se buscan en `CE_RUNTIME` o en la carpeta `runtime` del repositorio.
+
+use ce_nucleo::modelo::{Bloque, Documento, OrigenTexto, TipoBloque};
+use ce_nucleo::{Config, Consumo, Nucleo, Opciones};
+use std::path::{Path, PathBuf};
+
+fn raiz() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn nucleo(consumo: Consumo) -> Nucleo {
+    let carpeta = std::env::var_os("CE_RUNTIME").map_or_else(|| raiz().join("runtime"), PathBuf::from);
+    Nucleo::nuevo(Config { consumo, ..Config::en(carpeta) }).expect("faltan las bibliotecas; usa «converitor preparar»")
+}
+
+/// Analiza las tres versiones de un documento y las comprueba igual.
+fn comprobar(nombre: &str, comprobacion: impl Fn(&Documento)) {
+    let nucleo = nucleo(Consumo::Normal);
+    for (version, origen) in [("", OrigenTexto::Digital), ("_escaneado", OrigenTexto::Ocr), ("_malo", OrigenTexto::Ocr)] {
+        let ruta = raiz().join(format!("pruebas/pdf/{nombre}{version}.pdf"));
+        println!("{}", ruta.display());
+        let doc = nucleo.analizar(&ruta, &Opciones::default()).expect("se analiza");
+        assert!(doc.paginas.iter().all(|p| p.error.is_none() && p.origen == origen));
+        comprobacion(&doc);
+    }
+}
+
+fn bloques(doc: &Documento, tipo: TipoBloque) -> Vec<&Bloque> {
+    doc.paginas.iter().flat_map(|p| &p.bloques).filter(|b| b.tipo == tipo).collect()
+}
+
+fn contiene(doc: &Documento, frases: &[&str]) {
+    let texto = doc.texto();
+    for f in frases {
+        assert!(texto.contains(f), "falta «{f}» en:\n{texto}");
+    }
+}
+
+#[test]
+#[ignore = "necesita los modelos"]
+fn articulo_a_dos_columnas() {
+    comprobar("articulo", |doc| {
+        assert_eq!(doc.paginas[0].columnas, 2);
+        assert_eq!(bloques(doc, TipoBloque::Titulo).len(), 5);
+        assert_eq!(bloques(doc, TipoBloque::Imagen).len(), 1);
+        let tabla = bloques(doc, TipoBloque::Tabla)[0].tabla.as_ref().unwrap();
+        assert_eq!((tabla.filas, tabla.columnas, tabla.con_bordes), (5, 4, false));
+        contiene(doc, &["José Ángel Güemes", "drenaje agrícola", "Tabla 1.", "Agradecemos la colaboración"]);
+        // La primera columna se lee entera antes que la segunda.
+        let t = doc.texto();
+        assert!(t.find("2. Área de estudio") < t.find("3. Resultados"));
+    });
+}
+
+#[test]
+#[ignore = "necesita los modelos"]
+fn contrato_de_varias_paginas() {
+    comprobar("contrato", |doc| {
+        assert_eq!(doc.paginas.len(), 2);
+        assert_eq!(bloques(doc, TipoBloque::Titulo).len(), 6);
+        contiene(doc, &["Begoña Íñiguez Peña", "calle Cigüeña", "1.490,00 €", "firman el presente contrato por duplicado"]);
+    });
+}
+
+#[test]
+#[ignore = "necesita los modelos"]
+fn factura_con_tabla_de_bordes() {
+    comprobar("factura", |doc| {
+        let tabla = bloques(doc, TipoBloque::Tabla)[0].tabla.as_ref().unwrap();
+        assert!(tabla.con_bordes);
+        assert_eq!((tabla.filas, tabla.columnas), (8, 5));
+        contiene(doc, &["FACTURA Nº 2026/0147", "NIF: B12345674", "Señalización de emergencia", "1.054,76 €"]);
+    });
+}
+
+#[test]
+#[ignore = "necesita los modelos"]
+fn formulario_con_celdas_unidas() {
+    comprobar("formulario", |doc| {
+        let tablas = bloques(doc, TipoBloque::Tabla);
+        assert_eq!(tablas.len(), 2);
+        let horario = tablas[1].tabla.as_ref().unwrap();
+        assert!(horario.celdas.iter().any(|c| c.filas_unidas == 2));
+        assert!(horario.celdas.iter().any(|c| c.columnas_unidas == 2));
+        contiene(doc, &["Lucía", "12345678Z", "Lengua española", "Miércoles"]);
+    });
+}
+
+#[test]
+#[ignore = "necesita los modelos"]
+fn con_poco_consumo_no_se_pierde_texto() {
+    for consumo in [Consumo::Ligero, Consumo::Minimo] {
+        let doc = nucleo(consumo).analizar(raiz().join("pruebas/pdf/factura_escaneado.pdf"), &Opciones::default()).unwrap();
+        assert_eq!(bloques(&doc, TipoBloque::Tabla).len(), 1, "{consumo:?}");
+        contiene(&doc, &["B12345674", "Señalización de emergencia", "1.054,76 €"]);
+    }
+}
