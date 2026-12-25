@@ -1,5 +1,6 @@
 //! Programa de consola del núcleo.
 
+mod exportar;
 mod preparar;
 
 use ce_aprendizaje::Perfil;
@@ -31,6 +32,8 @@ enum Orden {
     },
     /// Analiza un PDF y guarda el texto, la estructura (JSON) y las imágenes
     Analizar(Analizar),
+    /// Exporta a Word, Excel o PDF un documento ya analizado, también si has corregido su JSON
+    Exportar(exportar::Exportar),
     /// Aprende de un JSON corregido comparándolo con el original
     Aprender {
         original: PathBuf,
@@ -59,6 +62,9 @@ struct Analizar {
     forzar_ocr: bool,
     #[arg(long)]
     contrasena: Option<String>,
+    /// Exporta además a estos formatos, separados por comas
+    #[arg(long, value_enum, value_delimiter = ',')]
+    exportar: Vec<exportar::Formato>,
     /// Archivo con lo aprendido
     #[arg(long)]
     perfil: Option<PathBuf>,
@@ -128,6 +134,7 @@ fn main() -> ExitCode {
     let resultado = match cli.orden {
         Orden::Preparar { sistema } => preparar::preparar(&runtime, sistema),
         Orden::Analizar(a) => analizar(runtime, a),
+        Orden::Exportar(e) => exportar::exportar(&runtime, e),
         Orden::Aprender { original, corregido, perfil } => aprender(&original, &corregido, perfil),
     };
     match resultado {
@@ -140,7 +147,7 @@ fn main() -> ExitCode {
 }
 
 fn analizar(runtime: PathBuf, a: Analizar) -> Resultado {
-    let mut config = Config::en(runtime);
+    let mut config = Config::en(&runtime);
     config.consumo = match a.consumo {
         NivelConsumo::Minimo => Consumo::Minimo,
         NivelConsumo::Ligero => Consumo::Ligero,
@@ -157,7 +164,7 @@ fn analizar(runtime: PathBuf, a: Analizar) -> Resultado {
     let salida = a.salida.unwrap_or_else(|| nombre.into());
     let opciones = Opciones {
         paginas: a.paginas.map(|p| p.0).unwrap_or_default(),
-        contrasena: a.contrasena,
+        contrasena: a.contrasena.clone(),
         forzar_ocr: a.forzar_ocr,
         carpeta_imagenes: Some(salida.clone()),
     };
@@ -169,6 +176,10 @@ fn analizar(runtime: PathBuf, a: Analizar) -> Resultado {
     doc.guardar(salida.join("documento.json"))?;
     std::fs::write(salida.join("texto.txt"), doc.texto())?;
     resumir(&doc);
+    if !a.exportar.is_empty() {
+        let base = salida.join(a.pdf.file_stem().unwrap_or_default());
+        exportar::escribir(&runtime, &doc, &a.pdf, a.contrasena, &a.exportar, &base, false)?;
+    }
     println!("Guardado en {}", salida.display());
     Ok(())
 }
