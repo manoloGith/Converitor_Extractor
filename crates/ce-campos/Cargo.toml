@@ -1,0 +1,23 @@
+[package]
+name = "ce-campos"
+description = "Extrae datos de zonas marcadas en un documento y guarda la selección como plantilla"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = ["excel"]
+# Guardar los resultados en .xlsx.
+excel = ["dep:rust_xlsxwriter"]
+
+[dependencies]
+ce-modelo.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rust_xlsxwriter = { workspace = true, optional = true }
+
+[dev-dependencies]
+ce-nucleo.workspace = true

@@ -16,6 +16,7 @@ ce-ocr = { path = "crates/ce-ocr" }
 ce-estructura = { path = "crates/ce-estructura" }
 ce-aprendizaje = { path = "crates/ce-aprendizaje" }
 ce-nucleo = { path = "crates/ce-nucleo" }
+ce-campos = { path = "crates/ce-campos" }
 ce-edicion = { path = "crates/ce-edicion" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 serde = { version = "1", features = ["derive"] }
@@ -25,6 +26,7 @@ oar-ocr = { version = "=0.12.0", default-features = false, features = ["simd"] }
 # load-dynamic: onnxruntime.dll se carga al arrancar, no hace falta para compilar.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic"] }
 pdfium-render = "0.9.8"
+rust_xlsxwriter = "0.107"
 
 # Las dependencias se optimizan también en desarrollo: sin esto el OCR va muy lento.
 [profile.dev.package."*"]

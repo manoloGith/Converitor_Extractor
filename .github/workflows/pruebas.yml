@@ -42,7 +42,7 @@ jobs:
       - name: Descargar bibliotecas y modelos
         run: cargo run --release --locked -p ce-cli -- --runtime runtime preparar
       - name: Pruebas con PDF
-        run: cargo test --release --locked -p ce-nucleo --test pdf_de_prueba -- --ignored --test-threads 1
+        run: cargo test --release --locked -p ce-nucleo -p ce-campos --test pdf_de_prueba -- --ignored --test-threads 1
       - name: Preparar la carpeta portable
         if: runner.os == 'Windows'
         run: python herramientas/empaquetar.py --runtime runtime --salida dist

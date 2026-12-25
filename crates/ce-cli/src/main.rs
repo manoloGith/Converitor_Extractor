@@ -1,5 +1,6 @@
 //! Programa de consola del núcleo.
 
+mod campos;
 mod preparar;
 
 use ce_aprendizaje::Perfil;
@@ -38,6 +39,10 @@ enum Orden {
         #[arg(long)]
         perfil: Option<PathBuf>,
     },
+    /// Crea una plantilla con las zonas de un PDF de muestra de las que se sacarán datos
+    Plantilla(campos::Crear),
+    /// Saca los datos de uno o varios PDF iguales a la muestra de una plantilla
+    Extraer(campos::Extraer),
 }
 
 #[derive(Args)]
@@ -114,6 +119,8 @@ fn main() -> ExitCode {
         Orden::Preparar { sistema } => preparar::preparar(&runtime, sistema),
         Orden::Analizar(a) => analizar(runtime, a),
         Orden::Aprender { original, corregido, perfil } => aprender(&original, &corregido, perfil),
+        Orden::Plantilla(c) => campos::crear(runtime, c),
+        Orden::Extraer(e) => campos::extraer(runtime, e),
     };
     match resultado {
         Ok(()) => ExitCode::SUCCESS,

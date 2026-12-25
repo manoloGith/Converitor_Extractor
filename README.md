@@ -44,6 +44,31 @@ Opciones útiles (`converitor analizar --help` las muestra todas):
 | `--forzar-ocr` | Leer la imagen aunque el PDF ya tenga texto |
 | `--sin-corregir` | Ver el texto tal como lo lee el OCR |
 
+## Sacar datos de los PDF
+
+Se marcan una vez las zonas que interesan en un PDF de muestra y se guardan como
+plantilla. Después se aplica a todos los que sean iguales:
+
+```
+converitor plantilla factura.pdf --salida facturas.json --zona "1:480,420,70,16:Total:importe"
+converitor extraer carpeta-de-facturas --plantilla facturas.json --salida datos.xlsx
+```
+
+Cada zona es `página:x,y,ancho,alto[:nombre[:tipo]]`, en puntos desde la esquina
+superior izquierda. La aplicación de ventanas las dibujará con el ratón. Sin
+`--zona`, busca los datos habituales: fechas, NIF, IBAN, totales, teléfonos,
+correos y número de factura.
+
+- Los tipos son `texto`, `numero`, `importe`, `fecha`, `nif`, `iban`, `telefono`,
+  `correo` y `tabla`.
+- La salida puede ser `.xlsx`, `.csv` o `.json`, con una fila por documento. Lo
+  que haya que revisar va marcado y con el motivo.
+- Con varias plantillas, se usa en cada PDF la que más se parece.
+- `--varios` separa un PDF que contiene varios documentos iguales seguidos.
+
+La plantilla guarda palabras de la muestra para reconocer el impreso. Tenlo en
+cuenta antes de compartirla si la muestra tiene datos personales.
+
 ## Cómo aprende
 
 El núcleo lleva una IA pequeña que corrige los errores del OCR. Viene entrenada
@@ -92,6 +117,7 @@ for bloque in doc.paginas.iter().flat_map(|p| &p.bloques) {
 | `ce-estructura` | Endereza la página y reconoce bloques, tablas, columnas y orden de lectura. Se puede cambiar el detector (`DetectorZonas`) |
 | `ce-aprendizaje` | Corrige y aprende |
 | `ce-nucleo` | Une todo lo anterior |
+| `ce-campos` | Saca datos de zonas marcadas, con plantillas, y los guarda en Excel, CSV o JSON. Solo depende de `ce-modelo` |
 | `ce-cli` | El programa de consola |
 
 Las coordenadas van en puntos (1/72 de pulgada) desde la esquina superior
@@ -101,7 +127,7 @@ izquierda de la página ya enderezada.
 
 ```
 cargo test
-cargo test --release -p ce-nucleo --test pdf_de_prueba -- --ignored
+cargo test --release -p ce-nucleo -p ce-campos --test pdf_de_prueba -- --ignored
 ```
 
 La segunda orden pasa los PDF de `pruebas/pdf` por el núcleo completo y necesita
