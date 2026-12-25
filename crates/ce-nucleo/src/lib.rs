@@ -13,12 +13,13 @@
 //! imágenes no llega a cargar el OCR.
 
 mod espacios;
+pub mod rutas;
 mod vinetas;
 
-use ce_aprendizaje::{Aprendido, Perfil};
+use ce_aprendizaje::Perfil;
 use ce_estructura::imagen::{buscar_segmentos, enderezar, estimar_inclinacion};
-use ce_estructura::{DetectorDocLayout, DetectorZonas, EntradaPagina, SinDetector, Zona, montar};
-use ce_modelo::{Documento, Enderezado, OrigenTexto, Pagina, Palabra, Rect, TipoBloque, VERSION_FORMATO};
+use ce_estructura::{DetectorDocLayout, DetectorZonas, EntradaPagina, SinDetector, Zona, bloque_en_zona, montar};
+use ce_modelo::{Bloque, Documento, Enderezado, OrigenTexto, Pagina, Palabra, Rect, TipoBloque, VERSION_FORMATO};
 use ce_ocr::{ErrorOcr, MotorOcr, MotorPaddle};
 use ce_pdf::{ErrorPdf, LectorPdf, PaginaPdf, texto_fiable};
 use image::{RgbImage, imageops};
@@ -26,9 +27,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
+pub use ce_aprendizaje::Aprendido;
 pub use ce_estructura as estructura;
 pub use ce_modelo as modelo;
 pub use ce_ocr as ocr;
+pub use ce_pdf as pdf;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ErrorNucleo {
@@ -112,6 +115,15 @@ pub struct Nucleo {
     ocr: OnceLock<Motor>,
     detector: OnceLock<Detector>,
     perfil: Mutex<Perfil>,
+}
+
+/// Página dibujada y enderezada, lista para [`Nucleo::leer_zona`].
+pub struct PaginaPreparada {
+    pub imagen: RgbImage,
+    /// Píxeles por punto de `imagen`.
+    pub escala: f32,
+    /// Texto incluido en el PDF. Vacío si hay que leer la imagen.
+    palabras: Vec<Palabra>,
 }
 
 impl Nucleo {
@@ -263,10 +275,75 @@ impl Nucleo {
         Ok(aprendido)
     }
 
+    /// Dibuja una página ya analizada para volver a leer partes de ella.
+    ///
+    /// `giro` es el [`Pagina::enderezado`] que salió del análisis. Conviene guardar
+    /// el resultado mientras se lean zonas de la misma página.
+    pub fn preparar_pagina(
+        &self,
+        ruta: impl AsRef<Path>,
+        numero: u32,
+        giro: Enderezado,
+        opciones: &Opciones,
+    ) -> Result<PaginaPreparada, ErrorNucleo> {
+        let pagina = self.lector.abrir(ruta, opciones.contrasena.as_deref())?.leer_pagina(numero, PPP, LADO_MAXIMO)?;
+        let digital = giro == Enderezado::default() && self.es_digital(&pagina, opciones);
+        Ok(PaginaPreparada {
+            palabras: if digital { pagina.palabras } else { Vec::new() },
+            imagen: enderezar(pagina.imagen, giro),
+            escala: pagina.escala,
+        })
+    }
+
+    /// Lee solo una zona, en puntos de la página enderezada, como un bloque del tipo pedido.
+    ///
+    /// Es para las zonas que dibuja o cambia una persona, y para releer un dato que
+    /// no salió bien. El bloque no lleva identificador.
+    pub fn leer_zona(&self, pagina: &PaginaPreparada, zona: Rect, tipo: TipoBloque) -> Result<Bloque, ErrorNucleo> {
+        let limites = Rect::desde_bordes(
+            0.0,
+            0.0,
+            pagina.imagen.width() as f32 / pagina.escala,
+            pagina.imagen.height() as f32 / pagina.escala,
+        );
+        let dentro = |p: &Palabra| zona.contiene(p.caja.centro());
+        // Con algo de margen, el OCR no corta las letras que tocan el borde.
+        let amplia = zona.ampliar(8.0);
+        let amplia = Rect::desde_bordes(
+            amplia.x.max(0.0),
+            amplia.y.max(0.0),
+            amplia.derecha().min(limites.ancho),
+            amplia.abajo().min(limites.alto),
+        );
+        let recorte = recortar(&pagina.imagen, &amplia.escalar(pagina.escala));
+        let mut palabras: Vec<Palabra> = pagina.palabras.iter().filter(|p| dentro(p)).cloned().collect();
+        if palabras.is_empty() && !en_blanco(&recorte) {
+            palabras = self.leer(&recorte, pagina.escala)?;
+            palabras.iter_mut().for_each(|p| (p.caja.x, p.caja.y) = (p.caja.x + amplia.x, p.caja.y + amplia.y));
+            palabras.retain(dentro);
+            if self.config.corregir {
+                self.perfil().corregir_palabras(&mut palabras);
+            }
+        }
+        let segmentos: Vec<_> = if tipo == TipoBloque::Tabla {
+            buscar_segmentos(&recorte, pagina.escala * 72.0)
+                .into_iter()
+                .map(|s| s.escalar(1.0 / pagina.escala).desplazar(amplia.x, amplia.y))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Ok(bloque_en_zona(tipo, zona, palabras, &segmentos))
+    }
+
+    fn es_digital(&self, pagina: &PaginaPdf, op: &Opciones) -> bool {
+        !op.forzar_ocr
+            && texto_fiable(pagina)
+            && !ce_aprendizaje::sin_sentido(pagina.palabras.iter().map(|p| p.texto.as_str()))
+    }
+
     fn analizar_pagina(&self, numero: u32, pagina: PaginaPdf, op: &Opciones) -> Result<Pagina, ErrorNucleo> {
-        let digital = !op.forzar_ocr
-            && texto_fiable(&pagina)
-            && !ce_aprendizaje::sin_sentido(pagina.palabras.iter().map(|p| p.texto.as_str()));
+        let digital = self.es_digital(&pagina, op);
         let escala = pagina.escala;
         let PaginaPdf { mut ancho, mut alto, mut imagen, mut palabras, mut imagenes, .. } = pagina;
         let mut giro = Enderezado::default();

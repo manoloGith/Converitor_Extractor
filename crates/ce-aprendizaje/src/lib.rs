@@ -426,16 +426,21 @@ impl Perfil {
             {
                 continue;
             }
-            let mut cortada = false;
-            for p in pagina.bloques.iter_mut().flat_map(Bloque::palabras_mut).filter(|p| p.estilo.is_none()) {
-                // Los trozos de una palabra partida con guion no están en ningún vocabulario.
-                let trozo = std::mem::replace(&mut cortada, p.texto.ends_with('-')) || cortada;
-                if let Some(nueva) = (!trozo).then(|| self.corregir(&p.texto, p.confianza)).flatten() {
-                    p.texto_ocr = Some(std::mem::replace(&mut p.texto, nueva));
-                }
-            }
+            self.corregir_palabras(pagina.bloques.iter_mut().flat_map(Bloque::palabras_mut));
         }
         cambian_tipos
+    }
+
+    /// Corrige palabras seguidas leídas por el OCR. Las que llevan estilo son digitales y no se tocan.
+    pub fn corregir_palabras<'a>(&self, palabras: impl IntoIterator<Item = &'a mut Palabra>) {
+        let mut cortada = false;
+        for p in palabras.into_iter().filter(|p| p.estilo.is_none()) {
+            // Los trozos de una palabra partida con guion no están en ningún vocabulario.
+            let trozo = std::mem::replace(&mut cortada, p.texto.ends_with('-')) || cortada;
+            if let Some(nueva) = (!trozo).then(|| self.corregir(&p.texto, p.confianza)).flatten() {
+                p.texto_ocr = Some(std::mem::replace(&mut p.texto, nueva));
+            }
+        }
     }
 
     pub fn resumen(&self) -> String {

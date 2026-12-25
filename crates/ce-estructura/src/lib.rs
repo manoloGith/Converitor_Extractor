@@ -14,7 +14,7 @@ mod zonas;
 
 pub use documento::{numerar, revisar_documento};
 pub use lineas::{agrupar_en_lineas, alineacion};
-pub use montaje::{EntradaPagina, PaginaMontada, montar};
+pub use montaje::{EntradaPagina, PaginaMontada, bloque_en_zona, montar};
 pub use orden::ordenar;
 pub use tablas::{tabla_sin_bordes, tablas_con_bordes};
 pub use zonas::{DetectorDocLayout, DetectorZonas, SinDetector, TipoZona, Zona};
