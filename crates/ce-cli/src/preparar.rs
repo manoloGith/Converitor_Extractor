@@ -123,7 +123,7 @@ fn recorrer(datos: &[u8], zip: bool, mut ver: impl FnMut(&str, &mut dyn Read) ->
         for i in 0..comprimido.len() {
             let mut entrada = comprimido.by_index(i)?;
             if entrada.is_file() {
-                let nombre = entrada.name().to_string();
+                let nombre = entrada.name()?.into_owned();
                 ver(&nombre, &mut entrada)?;
             }
         }
