@@ -32,6 +32,9 @@ pub struct OpcionesWord {
     pub resaltar_dudosas: bool,
 }
 
+/// Lado mayor de una página de Word: 22 pulgadas.
+const LADO_MAXIMO: f32 = 1584.0;
+
 /// Crea un documento de Word y devuelve avisos para la persona.
 ///
 /// Las imágenes de las páginas dan los recortes y el aspecto: tipo de letra,
@@ -46,7 +49,17 @@ pub fn exportar(
     for p in doc.paginas.iter().filter(|p| p.error.is_some()) {
         avisos.push(format!("La página {} no se pudo analizar y va vacía.", p.numero));
     }
-    let vistas = aspecto::medir(doc, |p| match imagenes.pagina(p) {
+    let mut reducido = doc.clone();
+    for p in &mut reducido.paginas {
+        let mayor = p.ancho.max(p.alto);
+        if mayor > LADO_MAXIMO {
+            avisos.push(format!("La página {} es más grande de lo que admite Word y va reducida.", p.numero));
+            p.escalar(LADO_MAXIMO / mayor);
+        }
+    }
+    // Las imágenes se piden con la página original.
+    let mut originales = doc.paginas.iter();
+    let vistas = aspecto::medir(&reducido, |p| match imagenes.pagina(originales.next().unwrap_or(p)) {
         Err(_) if p.error.is_some() => Ok(None),
         otro => otro.map_err(|e| ErrorExportar::Imagen(p.numero, e)),
     })?;

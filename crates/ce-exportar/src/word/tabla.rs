@@ -78,7 +78,8 @@ impl Creador<'_> {
                     (true, None) => self.contenido_fijo(v, c),
                     (true, Some(_)) => {
                         propiedades += "<w:tcMar><w:left w:w=\"60\" w:type=\"dxa\"/><w:right w:w=\"60\" w:type=\"dxa\"/></w:tcMar><w:vAlign w:val=\"center\"/>";
-                        self.parrafo_libre(v, &c.lineas, "", c.alineacion, 0.0)
+                        let sobre_papel = !matches!(v.fondos_celdas[i].get(n), Some(Some(_)));
+                        self.parrafo_libre(v, &c.lineas, "", c.alineacion, 0.0, sobre_papel)
                     }
                 };
                 celdas += &celda(ancho, &propiedades, &contenido);
