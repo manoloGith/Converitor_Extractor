@@ -86,7 +86,13 @@ pub fn montar(entrada: EntradaPagina) -> PaginaMontada {
         let vecina = (0..zonas.len()).find(|&i| {
             zonas[i].tipo != TipoZona::Imagen && por_zona[i].iter().any(|q| {
                 let hueco = (p.caja.x - q.caja.derecha()).max(q.caja.x - p.caja.derecha());
-                hueco < 0.6 * p.caja.alto && p.caja.solape_y(&q.caja) > 0.6 * p.caja.alto.min(q.caja.alto)
+                // La viñeta va separada de su renglón.
+                let cerca = if p.texto == "•" && p.caja.x < q.caja.x {
+                    hueco < 3.5 * q.caja.alto
+                } else {
+                    hueco < 0.6 * p.caja.alto
+                };
+                cerca && p.caja.solape_y(&q.caja) > 0.6 * p.caja.alto.min(q.caja.alto)
             })
         });
         if let Some(i) = vecina {

@@ -36,6 +36,20 @@ pub fn parece_espanol<'a>(palabras: impl Iterator<Item = &'a str>) -> bool {
     ajenas * 2 <= propias
 }
 
+/// `true` si casi ninguna palabra existe: el texto digital de un PDF con las
+/// letras mal codificadas, como `gsqs#mrwtigxsve`.
+pub fn sin_sentido<'a>(palabras: impl Iterator<Item = &'a str>) -> bool {
+    let (mut total, mut conocidas) = (0, 0);
+    for p in palabras {
+        let p = p.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+        if p.chars().filter(|c| c.is_alphabetic()).count() >= 3 {
+            total += 1;
+            conocidas += usize::from(frecuencia(&p).is_some());
+        }
+    }
+    total >= 10 && conocidas * 5 < total
+}
+
 /// Palabras cortas que de verdad se usan solas. Las demás de una a tres letras
 /// del vocabulario son sobre todo siglas y trozos.
 const CORTAS: &[&str] = &[
@@ -74,6 +88,12 @@ mod pruebas {
         assert!(es("RESOLUCION"), "sin pistas, se supone español");
         assert!(!es("El termini per presentar els documents i les dades"));
         assert!(!es("Le conseil des ministres et du travail"));
+    }
+
+    #[test]
+    fn reconoce_texto_mal_codificado() {
+        assert!(sin_sentido("gsqs mrwtigxsve EGXE MRWTIGGM GWREMR xvefens hiwhi pew xvehe hi psw wivzmgmsw".split(' ')));
+        assert!(!sin_sentido("Ley de acceso a los servicios públicos y registro de las actividades del centro BOE".split(' ')));
     }
 
     #[test]

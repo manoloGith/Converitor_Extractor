@@ -24,7 +24,7 @@ mod tipos;
 use alinear::{cambio_de_letras, parejas};
 use ce_modelo::{Bloque, Documento, OrigenTexto, Palabra, TipoBloque};
 use juez::{Juez, Propuesta, Senales};
-pub use lexico::cortes;
+pub use lexico::{cortes, sin_sentido};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;

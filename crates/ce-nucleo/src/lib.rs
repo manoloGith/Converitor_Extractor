@@ -13,6 +13,7 @@
 //! imágenes no llega a cargar el OCR.
 
 mod espacios;
+mod vinetas;
 
 use ce_aprendizaje::{Aprendido, Perfil};
 use ce_estructura::imagen::{buscar_segmentos, enderezar, estimar_inclinacion};
@@ -256,7 +257,9 @@ impl Nucleo {
     }
 
     fn analizar_pagina(&self, numero: u32, pagina: PaginaPdf, op: &Opciones) -> Result<Pagina, ErrorNucleo> {
-        let digital = !op.forzar_ocr && texto_fiable(&pagina);
+        let digital = !op.forzar_ocr
+            && texto_fiable(&pagina)
+            && !ce_aprendizaje::sin_sentido(pagina.palabras.iter().map(|p| p.texto.as_str()));
         let escala = pagina.escala;
         let PaginaPdf { mut ancho, mut alto, mut imagen, mut palabras, mut imagenes, .. } = pagina;
         let mut giro = Enderezado::default();
@@ -333,7 +336,9 @@ impl Nucleo {
     }
 
     fn leer(&self, imagen: &RgbImage, escala: f32) -> Result<Vec<Palabra>, ErrorNucleo> {
-        let leidas = self.ocr()?.reconocer(imagen)?.into_iter().flat_map(|l| l.palabras).collect();
+        let renglones: Vec<Vec<Palabra>> = self.ocr()?.reconocer(imagen)?.into_iter().map(|l| l.palabras).collect();
+        let mut leidas = vinetas::buscar_vinetas(imagen, &renglones);
+        leidas.extend(renglones.into_iter().flatten());
         let a_puntos = 1.0 / escala;
         Ok(espacios::separar_pegadas(imagen, leidas)
             .into_iter()
