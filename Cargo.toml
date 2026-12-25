@@ -16,6 +16,7 @@ ce-ocr = { path = "crates/ce-ocr" }
 ce-estructura = { path = "crates/ce-estructura" }
 ce-aprendizaje = { path = "crates/ce-aprendizaje" }
 ce-nucleo = { path = "crates/ce-nucleo" }
+ce-exportar = { path = "crates/ce-exportar" }
 ce-campos = { path = "crates/ce-campos" }
 ce-edicion = { path = "crates/ce-edicion" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

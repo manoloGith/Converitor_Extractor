@@ -180,9 +180,21 @@ impl Linea {
     }
 }
 
+/// Una palabra dentro de un texto corrido, con lo que la separa de la anterior.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tramo<'a> {
+    /// Espacio o salto de línea. `None` al principio y al recomponer una palabra partida.
+    pub separador: Option<char>,
+    /// Texto de la palabra, sin el guion de final de línea si estaba partida.
+    pub texto: &'a str,
+    pub palabra: &'a Palabra,
+    /// Posición de su línea en la lista de líneas.
+    pub linea: usize,
+}
+
 /// Une líneas en un texto corrido y recompone las palabras partidas con guion.
 pub fn unir_lineas(lineas: &[Linea]) -> String {
-    unir(lineas, |_, _| false)
+    a_texto(&tramos(lineas))
 }
 
 /// Como [`unir_lineas`], pero conserva los saltos de línea intencionados.
@@ -190,27 +202,50 @@ pub fn unir_lineas(lineas: &[Linea]) -> String {
 /// Si la primera palabra de una línea cabía al final de la anterior, el autor
 /// cambió de línea a propósito: es lo que pasa en una dirección o en una firma.
 pub fn unir_parrafo(lineas: &[Linea]) -> String {
+    a_texto(&tramos_parrafo(lineas))
+}
+
+fn a_texto(tramos: &[Tramo]) -> String {
+    let mut salida = String::new();
+    for t in tramos {
+        salida.extend(t.separador);
+        salida.push_str(t.texto);
+    }
+    salida
+}
+
+/// Las palabras de [`unir_lineas`] una a una, para conservar su estilo.
+pub fn tramos(lineas: &[Linea]) -> Vec<Tramo<'_>> {
+    separar(lineas, |_, _| false)
+}
+
+/// Las palabras de [`unir_parrafo`] una a una, para conservar su estilo.
+pub fn tramos_parrafo(lineas: &[Linea]) -> Vec<Tramo<'_>> {
     let derecha = lineas.iter().map(|l| l.caja.derecha()).fold(f32::MIN, f32::max);
-    unir(lineas, |a, b| {
+    separar(lineas, |a, b| {
         let primera = b.palabras.first().map_or(0.0, |p| p.caja.ancho);
         a.caja.derecha() + primera + 1.5 * a.caja.alto < derecha
     })
 }
 
-fn unir(lineas: &[Linea], salto: impl Fn(&Linea, &Linea) -> bool) -> String {
-    let mut salida = String::new();
+fn separar(lineas: &[Linea], salto: impl Fn(&Linea, &Linea) -> bool) -> Vec<Tramo<'_>> {
+    let mut salida: Vec<Tramo> = Vec::new();
     for (i, linea) in lineas.iter().enumerate() {
-        let texto = linea.texto();
-        let sigue_minuscula = texto.chars().next().is_some_and(char::is_lowercase);
-        let mut finales = salida.chars().rev();
-        let partida = matches!(finales.next(), Some('-' | '\u{ad}' | '\u{2010}'))
-            && finales.next().is_some_and(char::is_alphabetic);
-        if partida && sigue_minuscula {
-            salida.pop();
-        } else if !salida.is_empty() && !texto.is_empty() {
-            salida.push(if i > 0 && salto(&lineas[i - 1], linea) { '\n' } else { ' ' });
+        for (j, palabra) in linea.palabras.iter().enumerate() {
+            let mut separador = (!salida.is_empty()).then_some(' ');
+            if j == 0 && let Some(anterior) = salida.last_mut() {
+                let sin_guion = anterior.texto.strip_suffix(['-', '\u{ad}', '\u{2010}']);
+                match sin_guion {
+                    Some(t) if t.ends_with(char::is_alphabetic) && palabra.texto.starts_with(char::is_lowercase) => {
+                        anterior.texto = t;
+                        separador = None;
+                    }
+                    _ if salto(&lineas[i - 1], linea) => separador = Some('\n'),
+                    _ => {}
+                }
+            }
+            salida.push(Tramo { separador, texto: &palabra.texto, palabra, linea: i });
         }
-        salida.push_str(&texto);
     }
     salida
 }
@@ -228,6 +263,35 @@ impl Tabla {
             (c.fila..c.fila + c.filas_unidas).contains(&fila)
                 && (c.columna..c.columna + c.columnas_unidas).contains(&columna)
         })
+    }
+}
+
+impl Pagina {
+    /// Cambia el tamaño de la página y de todo lo que contiene.
+    pub fn escalar(&mut self, f: f32) {
+        fn lineas(lineas: &mut [Linea], f: f32) {
+            for l in lineas {
+                l.caja = l.caja.escalar(f);
+                for p in &mut l.palabras {
+                    p.caja = p.caja.escalar(f);
+                    if let Some(e) = &mut p.estilo {
+                        e.tamano *= f;
+                    }
+                }
+            }
+        }
+        self.ancho *= f;
+        self.alto *= f;
+        for b in &mut self.bloques {
+            b.caja = b.caja.escalar(f);
+            lineas(&mut b.lineas, f);
+            let Some(t) = &mut b.tabla else { continue };
+            t.anchos.iter_mut().chain(&mut t.altos).for_each(|n| *n *= f);
+            for c in &mut t.celdas {
+                c.caja = c.caja.escalar(f);
+                lineas(&mut c.lineas, f);
+            }
+        }
     }
 }
 

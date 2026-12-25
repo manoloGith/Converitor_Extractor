@@ -1,0 +1,110 @@
+//! Word (`.docx`) con títulos, listas y tablas de verdad.
+
+mod continuo;
+mod numeracion;
+mod pagina;
+mod paquete;
+mod parrafo;
+mod tabla;
+pub(crate) mod xml;
+
+use crate::aspecto::{self, PaginaVista};
+use crate::{ErrorExportar, Imagenes, guardar};
+use ce_modelo::{Bloque, Documento, TipoBloque};
+use paquete::Paquete;
+use std::collections::HashMap;
+use std::path::Path;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ModoWord {
+    /// Lo más parecido posible al original: mismas páginas y posiciones, mismos
+    /// cambios de línea, letra, colores y dibujos. Se puede editar.
+    #[default]
+    Parecido,
+    /// Texto seguido, sin respetar las páginas. Cómodo para reescribirlo.
+    Continuo,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct OpcionesWord {
+    pub modo: ModoWord,
+    /// Marca en amarillo las palabras que el OCR leyó con dudas.
+    pub resaltar_dudosas: bool,
+}
+
+/// Lado mayor de una página de Word: 22 pulgadas.
+const LADO_MAXIMO: f32 = 1584.0;
+
+/// Crea un documento de Word y devuelve avisos para la persona.
+///
+/// Las imágenes de las páginas dan los recortes y el aspecto: tipo de letra,
+/// negrita, colores y líneas.
+pub fn exportar(
+    doc: &Documento,
+    destino: &Path,
+    opciones: &OpcionesWord,
+    imagenes: &dyn Imagenes,
+) -> Result<Vec<String>, ErrorExportar> {
+    let mut avisos: Vec<String> = Vec::new();
+    for p in doc.paginas.iter().filter(|p| p.error.is_some()) {
+        avisos.push(format!("La página {} no se pudo analizar y va vacía.", p.numero));
+    }
+    let mut reducido = doc.clone();
+    for p in &mut reducido.paginas {
+        let mayor = p.ancho.max(p.alto);
+        if mayor > LADO_MAXIMO {
+            avisos.push(format!("La página {} es más grande de lo que admite Word y va reducida.", p.numero));
+            p.escalar(LADO_MAXIMO / mayor);
+        }
+    }
+    // Las imágenes se piden con la página original.
+    let mut originales = doc.paginas.iter();
+    let vistas = aspecto::medir(&reducido, |p| match imagenes.pagina(originales.next().unwrap_or(p)) {
+        Err(_) if p.error.is_some() => Ok(None),
+        otro => otro.map_err(|e| ErrorExportar::Imagen(p.numero, e)),
+    })?;
+    let (fuente, tamano) = letra_normal(&vistas);
+    let mut creador = Creador { opciones, paquete: Paquete::default(), anclados: String::new(), tamano };
+    let cuerpo = match opciones.modo {
+        ModoWord::Parecido => creador.paginas(&vistas),
+        ModoWord::Continuo => creador.continuo(&vistas),
+    };
+    let titulo = doc.archivo.rsplit_once('.').map_or(doc.archivo.as_str(), |(n, _)| n);
+    let datos = creador.paquete.cerrar(&cuerpo, &paquete::estilos(&fuente, tamano), titulo)?;
+    guardar(destino, &datos)?;
+    Ok(avisos)
+}
+
+struct Creador<'a> {
+    opciones: &'a OpcionesWord,
+    paquete: Paquete,
+    /// Dibujos en posición fija que esperan un párrafo al que unirse.
+    anclados: String,
+    /// Tamaño de letra normal del documento.
+    tamano: f32,
+}
+
+/// La letra más usada en los párrafos.
+fn letra_normal(vistas: &[PaginaVista]) -> (String, f32) {
+    let mut usos: HashMap<(&str, i32), usize> = HashMap::new();
+    let bloques = || vistas.iter().flat_map(|v| &v.pagina.bloques);
+    for b in bloques().filter(|b| b.tipo != TipoBloque::Titulo) {
+        for e in b.palabras().filter_map(|p| p.estilo.as_ref().map(|e| (p, e))) {
+            *usos.entry((e.1.fuente.as_str(), (e.1.tamano * 2.0) as i32)).or_default() += e.0.texto.len();
+        }
+    }
+    usos.into_iter().max_by_key(|&((f, t), n)| (n, t, f)).map_or(("Arial".into(), 11.0), |((f, t), _)| (f.into(), t as f32 / 2.0))
+}
+
+/// Estilo de Word de un bloque.
+fn estilo(b: &Bloque) -> String {
+    match b.tipo {
+        TipoBloque::Titulo => format!("Titulo{}", b.nivel.unwrap_or(1).clamp(1, 6)),
+        TipoBloque::Lista => "Lista".into(),
+        TipoBloque::Leyenda => "Leyenda".into(),
+        TipoBloque::NotaPie => "NotaPie".into(),
+        TipoBloque::Encabezado => "Encabezado".into(),
+        TipoBloque::Pie | TipoBloque::NumeroPagina => "Pie".into(),
+        _ => String::new(),
+    }
+}

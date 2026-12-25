@@ -142,8 +142,29 @@ fn a_linea(region: &TextRegion) -> Option<Linea> {
         .flatten()
         .map(|c| (c.x_min(), c.x_max()))
         .collect();
-    let palabras = separar_palabras(texto, caja, &bordes, confianza);
-    (!palabras.is_empty()).then_some(Linea { caja, palabras })
+    let mut palabras = separar_palabras(texto, caja, &bordes, confianza);
+    let esquinas: Vec<_> = region.bounding_box.points.iter().map(|p| (p.x, p.y)).collect();
+    if let Some((pendiente, alto)) = inclinacion(&esquinas) {
+        for p in &mut palabras {
+            let y = caja.centro().1 + pendiente * (p.caja.centro().0 - caja.centro().0);
+            p.caja = Rect { y: y - alto / 2.0, alto, ..p.caja };
+        }
+    }
+    let caja = Rect::envolver(palabras.iter().map(|p| &p.caja))?;
+    Some(Linea { caja, palabras })
+}
+
+/// Pendiente y altura de una línea a partir de sus cuatro esquinas.
+///
+/// La caja recta de una línea torcida invade las de al lado y no sirve para saber
+/// qué palabras van juntas. No responde si el texto es vertical.
+fn inclinacion(esquinas: &[(f32, f32)]) -> Option<(f32, f32)> {
+    let &[a, b, c, _] = esquinas else { return None };
+    let lado = |p: (f32, f32), q: (f32, f32)| (q.0 - p.0, q.1 - p.1);
+    let largo = |l: (f32, f32)| l.0.hypot(l.1);
+    let (uno, otro) = (lado(a, b), lado(b, c));
+    let (base, alto) = if largo(uno) >= largo(otro) { (uno, largo(otro)) } else { (otro, largo(uno)) };
+    (base.0.abs() > 0.5 * largo(base) && alto > 0.0).then(|| (base.1 / base.0, alto))
 }
 
 /// Divide el texto de una línea en palabras y calcula la caja de cada una.
@@ -283,6 +304,13 @@ mod pruebas {
 
         let bordes: Vec<_> = (0..6).map(|i| (i as f32 * 5.0, i as f32 * 5.0 + 5.0)).collect();
         assert_eq!(separar_palabras("el año", caja, &bordes, 0.9)[1].caja.x, 15.0);
+    }
+
+    #[test]
+    fn mide_la_inclinacion() {
+        let (pendiente, alto) = inclinacion(&[(0.0, 0.0), (100.0, 5.0), (99.5, 15.0), (-0.5, 10.0)]).unwrap();
+        assert!((pendiente - 0.05).abs() < 0.001 && (alto - 10.0).abs() < 0.1);
+        assert!(inclinacion(&[(0.0, 0.0), (10.0, 0.0), (10.0, 80.0), (0.0, 80.0)]).is_none());
     }
 
     #[test]

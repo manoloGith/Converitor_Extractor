@@ -10,7 +10,7 @@ y no hace falta terminar todos para empezar a usarlo.
 | Paso | Resultado | Estado |
 | --- | --- | --- |
 | 1 | Núcleo: OCR, estructura y aprendizaje | Hecho |
-| 2 | Exportar a PDF con texto, Word y Excel | Pendiente |
+| 2 | Exportar a PDF con texto, Word y Excel | Hecho |
 | 3 | Extraer campos | Hecho |
 | 4 | Aplicación de ventanas con Slint | Pendiente |
 
@@ -48,15 +48,47 @@ arregla unas 170 y estropea 3; en el resto la lectura ya era inservible.
 
 ## 2. Exportar
 
-- **PDF con texto**: la misma imagen con el texto reconocido debajo, para buscar
-  y copiar. Formato PDF/A si hace falta archivarlo.
-- **Word** (`.docx`): títulos, listas y tablas de verdad, no cuadros de texto
-  sueltos. Dos modos: texto continuo para editar o parecido al original.
-- **Excel** (`.xlsx`): una hoja por tabla, con números y fechas como tales para
-  poder calcular.
+Todo está en `ce-exportar`. Los archivos se escriben directamente, sin Office.
 
-Los archivos se escriben directamente, sin Office. Se comprobará que Word, Excel
-y LibreOffice los abren sin avisos.
+- **PDF con texto**: el PDF original sin cambios a la vista, con el texto
+  reconocido encima e invisible, para buscar y copiar. Si traía un OCR anterior,
+  lo sustituye.
+- **PDF/A-2u**: para archivar. Lleva la imagen de cada página ya enderezada y su
+  texto.
+- **Word parecido** (`.docx`): párrafos, títulos, listas, tablas y columnas de
+  verdad, cada uno donde estaba, con su tamaño de letra, negrita, cursiva, color
+  y líneas. Los sellos, firmas y dibujos van como imagen. Solo usa cuadros de
+  texto cuando no hay otra forma de respetar el sitio: carteles, bloques
+  superpuestos y páginas llenas hasta el borde.
+- **Word continuo**: el texto seguido, sin las páginas del original, para
+  reescribirlo.
+- **Excel** (`.xlsx`): una hoja por tabla, con números y fechas como tales. Los
+  códigos y teléfonos se quedan como texto.
+
+Medido con LibreOffice, porque no hay Word en el equipo de pruebas, y con las
+primeras páginas de cada documento (de una a tres):
+
+| Documentos | Mismas páginas que el original | Palabras a menos de unos 2 mm de su sitio |
+| --- | --- | --- |
+| 12 propios | 12 | 95 % |
+| 148 reales, usados para ajustar | 147 | 72 % |
+| 62 reales, no usados para ajustar | 61 | 76 % |
+
+El PDF con texto se ve igual que el original en los 222. Los Word cumplen el
+esquema oficial del formato y los PDF/A (52 comprobados), la norma según
+veraPDF.
+
+No lleva un modelo de IA propio: el de estructura del núcleo ya sitúa bien los
+objetos, y lo que fallaba era cómo se escribían en Word.
+
+Límites conocidos:
+
+- En un escaneado, la letra es la más parecida entre Arial, Times New Roman y
+  Calibri.
+- Una tabla escaneada muy apretada puede salir con filas o columnas de más, y
+  alguna negrita puede sobrar.
+- La letra manuscrita y el texto vertical van como imagen.
+- Una página de más de 56 cm se reduce, porque Word no las admite mayores.
 
 ## 3. Extraer campos
 
