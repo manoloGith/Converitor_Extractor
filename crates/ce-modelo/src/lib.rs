@@ -270,6 +270,35 @@ impl Tabla {
     }
 }
 
+impl Pagina {
+    /// Cambia el tamaño de la página y de todo lo que contiene.
+    pub fn escalar(&mut self, f: f32) {
+        fn lineas(lineas: &mut [Linea], f: f32) {
+            for l in lineas {
+                l.caja = l.caja.escalar(f);
+                for p in &mut l.palabras {
+                    p.caja = p.caja.escalar(f);
+                    if let Some(e) = &mut p.estilo {
+                        e.tamano *= f;
+                    }
+                }
+            }
+        }
+        self.ancho *= f;
+        self.alto *= f;
+        for b in &mut self.bloques {
+            b.caja = b.caja.escalar(f);
+            lineas(&mut b.lineas, f);
+            let Some(t) = &mut b.tabla else { continue };
+            t.anchos.iter_mut().chain(&mut t.altos).for_each(|n| *n *= f);
+            for c in &mut t.celdas {
+                c.caja = c.caja.escalar(f);
+                lineas(&mut c.lineas, f);
+            }
+        }
+    }
+}
+
 impl Bloque {
     /// Texto del bloque. En listas y tablas conserva un salto por elemento o fila.
     pub fn texto(&self) -> String {

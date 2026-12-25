@@ -1,10 +1,12 @@
 //! Añade el texto reconocido al PDF original sin tocar lo que se ve.
 
 use super::capa::{self, Fuente, comprimido};
-use super::contenido::{Estado, IDENTIDAD, Matriz, Orden, multiplicar, recorrer};
+use super::contenido::{Estado, IDENTIDAD, Orden, Recorte, multiplicar, recorrer, transformar};
 use crate::ErrorExportar;
 use ce_modelo::{Documento, OrigenTexto, Pagina, Rect};
+use lopdf::xref::XrefEntry;
 use lopdf::{Dictionary, Document, LoadOptions, Object, ObjectId, Stream};
+use std::collections::HashSet;
 use std::ops::Range;
 use std::path::Path;
 
@@ -19,18 +21,17 @@ pub fn crear(
     contrasena: Option<&str>,
 ) -> Result<(Document, Vec<String>), ErrorExportar> {
     let datos = std::fs::read(original).map_err(|error| ErrorExportar::Leer { ruta: original.to_path_buf(), error })?;
-    let opciones = LoadOptions { password: contrasena.map(Into::into), ..Default::default() };
-    let mut pdf = Document::load_mem_with_options(&datos, opciones).map_err(|e| match e {
-        lopdf::Error::InvalidPassword | lopdf::Error::Unimplemented(_) | lopdf::Error::Decryption(_) => {
-            ErrorExportar::Contrasena
+    let mut pdf = leer(&datos, contrasena)?;
+    let mut avisos = Vec::new();
+    if faltan_objetos(&pdf) {
+        pdf = leer(&enderezar_finales(datos), contrasena)?;
+        if faltan_objetos(&pdf) {
+            avisos.push("El PDF original está dañado y alguna parte puede faltar en el nuevo. Compáralos.".to_string());
         }
-        e => e.into(),
-    })?;
-    drop(datos);
+    }
     if pdf.is_encrypted() {
         return Err(ErrorExportar::Contrasena);
     }
-    let mut avisos = Vec::new();
     if pdf.was_encrypted() {
         avisos.push("El PDF original estaba protegido; el nuevo no lleva contraseña.".to_string());
     }
@@ -63,6 +64,69 @@ pub fn crear(
     }
     pdf.prune_objects();
     Ok((pdf, avisos))
+}
+
+fn leer(datos: &[u8], contrasena: Option<&str>) -> Result<Document, ErrorExportar> {
+    let opciones = LoadOptions { password: contrasena.map(Into::into), ..Default::default() };
+    Document::load_mem_with_options(datos, opciones).map_err(|e| match e {
+        lopdf::Error::InvalidPassword | lopdf::Error::Unimplemented(_) | lopdf::Error::Decryption(_) => {
+            ErrorExportar::Contrasena
+        }
+        e => e.into(),
+    })
+}
+
+/// Si no se ha podido leer algún objeto que necesitan las páginas.
+///
+/// La lectura los omite sin avisar, y sin ellos la página puede quedar en blanco.
+fn faltan_objetos(pdf: &Document) -> bool {
+    let mut vistos = HashSet::new();
+    let mut pendientes: Vec<&Object> = Vec::new();
+    for pagina in pdf.get_pages().into_values() {
+        pendientes.extend([&b"Resources"[..], b"Contents"].iter().filter_map(|&clave| {
+            let propio = pdf.get_dictionary(pagina).ok()?.get(clave).ok();
+            propio.or_else(|| heredado(pdf, pagina, clave))
+        }));
+    }
+    while let Some(o) = pendientes.pop() {
+        match o {
+            Object::Reference(id) => {
+                if !vistos.insert(*id) {
+                    continue;
+                }
+                match pdf.objects.get(id) {
+                    Some(o) => pendientes.push(o),
+                    None => {
+                        let uso = pdf.reference_table.get(id.0);
+                        if matches!(uso, Some(XrefEntry::Normal { .. } | XrefEntry::Compressed { .. })) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            Object::Array(v) => pendientes.extend(v),
+            Object::Dictionary(d) => pendientes.extend(d.iter().map(|(_, o)| o)),
+            Object::Stream(s) => pendientes.extend(s.dict.iter().map(|(_, o)| o)),
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Pasa delante del salto de línea los blancos que separan de él a `endstream`.
+///
+/// Algunos escáneres los ponen y además escriben mal la longitud, y entonces no
+/// se encuentra el final. El tamaño no cambia, así que el índice sigue valiendo.
+fn enderezar_finales(mut datos: Vec<u8>) -> Vec<u8> {
+    let finales: Vec<usize> =
+        datos.windows(9).enumerate().filter(|(_, v)| *v == b"endstream").map(|(i, _)| i).collect();
+    for fin in finales {
+        let blancos = datos[..fin].iter().rev().take_while(|c| matches!(c, b' ' | b'\t')).count();
+        let resto = &datos[..fin - blancos];
+        let salto = if resto.ends_with(b"\r\n") { 2 } else { usize::from(resto.ends_with(b"\n") || resto.ends_with(b"\r")) };
+        datos[fin - blancos - salto..fin].rotate_left(salto);
+    }
+    datos
 }
 
 fn esta_firmado(pdf: &Document) -> bool {
@@ -145,7 +209,7 @@ fn anadir_texto(
 
     let (previo, sin_cerrar) = match pdf.get_page_content_with_limit(id, MAXIMO) {
         Ok(datos) if solo_nuevas => {
-            let abiertas = recorrer(&datos, Estado { matriz: IDENTIDAD, invisible: false }, |_, _| ());
+            let abiertas = recorrer(&datos, Estado::inicial(), |_, _| ());
             (None, abiertas)
         }
         Ok(datos) => {
@@ -188,6 +252,8 @@ struct Texto {
     /// Lo que ocupa su lugar si se quita: el salto de línea que llevan `'` y `"`.
     resto: Vec<u8>,
     borrar: bool,
+    /// Recorta lo que se dibuja después, así que quitarlo cambia la página.
+    recorta: bool,
 }
 
 /// Retira el texto de un OCR anterior, que se mezclaría con el nuevo al copiar.
@@ -205,7 +271,7 @@ fn quitar_texto(
     let mut trozos = vec![Trozo { datos, padre: None, recursos: recursos.clone() }];
     let mut textos = Vec::new();
     let sin_cerrar =
-        buscar(pdf, &mut trozos, &mut textos, 0, Estado { matriz: IDENTIDAD, invisible: false }, zona, 0);
+        buscar(pdf, &mut trozos, &mut textos, 0, Estado::inicial(), zona, 0);
     if textos.is_empty() {
         return (None, sin_cerrar);
     }
@@ -258,15 +324,25 @@ fn buscar(
                 (b"\"", [palabra, letra, _]) => [palabra, &b" Tw "[..], letra, b" Tc T*"].concat(),
                 _ => Vec::new(),
             };
-            textos.push(Texto { trozo: actual, rango, resto, borrar: estado.invisible });
+            textos.push(Texto { trozo: actual, rango, resto, borrar: estado.invisible(), recorta: estado.modo >= 4 });
+        }
+        Orden::Grafico { nombre } => {
+            let grafico = recursos
+                .get_deref(b"ExtGState", pdf)
+                .and_then(Object::as_dict)
+                .and_then(|g| g.get_deref(nombre, pdf))
+                .and_then(Object::as_dict);
+            if let Ok(g) = grafico {
+                estado.transparente |= es_transparente(pdf, g);
+            }
         }
         Orden::Objeto { nombre } => {
             let Some(id) = objetos.and_then(|o| o.get(nombre).ok()).and_then(|o| o.as_reference().ok()) else { return };
             let Ok(objeto) = pdf.get_object(id).and_then(Object::as_stream) else { return };
             match objeto.dict.get(b"Subtype").and_then(Object::as_name) {
                 Ok(b"Image") => {
-                    if es_opaca(pdf, &objeto.dict) && tapa(&estado.matriz, zona) {
-                        textos.iter_mut().for_each(|t| t.borrar = true);
+                    if es_opaca(pdf, &objeto.dict) && tapa(estado, zona) {
+                        textos.iter_mut().for_each(|t| t.borrar |= !t.recorta);
                     }
                 }
                 Ok(b"Form") => {
@@ -305,11 +381,25 @@ fn es_opaca(pdf: &Document, imagen: &Dictionary) -> bool {
     !mascara && !imagen.has(b"SMask") && !imagen.has(b"Mask")
 }
 
-/// Si una imagen dibujada con esa matriz cubre casi toda la página.
-fn tapa(m: &Matriz, zona: &Rect) -> bool {
+/// Si el estado gráfico deja ver lo que hay debajo o mezcla los colores.
+fn es_transparente(pdf: &Document, g: &Dictionary) -> bool {
+    let mezcla = g.get_deref(b"BM", pdf).is_ok_and(|m| !matches!(m.as_name(), Ok(b"Normal" | b"Compatible")));
+    let mascara = g.get_deref(b"SMask", pdf).is_ok_and(|m| m.as_dict().is_ok());
+    let opacidad = g.get_deref(b"ca", pdf).and_then(Object::as_float).unwrap_or(1.0);
+    mezcla || mascara || opacidad < 1.0
+}
+
+/// Si una imagen dibujada en ese estado cubre casi toda la página.
+fn tapa(estado: &Estado, zona: &Rect) -> bool {
+    let m = &estado.matriz;
     let recta = (m[1].abs() + m[2].abs()).min(m[0].abs() + m[3].abs()) < 1.0;
-    let imagen = Rect::desde_bordes(m[4], m[5], m[4] + m[0] + m[2], m[5] + m[1] + m[3]);
-    recta && zona.dentro_de(&imagen) > 0.95
+    let cubre = |r: &Rect| zona.dentro_de(r) > 0.95;
+    let entera = match &estado.recorte {
+        Recorte::Ninguno => true,
+        Recorte::Rectangulo(r) => cubre(r),
+        Recorte::Otro => false,
+    };
+    recta && entera && !estado.transparente && cubre(&transformar(m, &Rect { x: 0.0, y: 0.0, ancho: 1.0, alto: 1.0 }))
 }
 
 fn reescribir(datos: &[u8], textos: &[&Texto]) -> Vec<u8> {
@@ -320,7 +410,8 @@ fn reescribir(datos: &[u8], textos: &[&Texto]) -> Vec<u8> {
         if t.borrar {
             salida.extend(&t.resto);
         } else {
-            salida.extend(b"/Span <</ActualText <FEFF>>> BDC ");
+            // Un espacio y no vacío, porque los navegadores no hacen caso del vacío.
+            salida.extend(b"/Span <</ActualText <FEFF0020>>> BDC ");
             salida.extend(&datos[t.rango.clone()]);
             salida.extend(b" EMC");
         }
@@ -341,5 +432,59 @@ mod pruebas {
         for (giro, esquina) in [(0, (10.0, 120.0)), (90, (10.0, 20.0)), (180, (210.0, 20.0)), (270, (210.0, 120.0)), (-90, (210.0, 120.0))] {
             assert_eq!(a_pdf(&zona, giro, (0.0, 0.0)), esquina, "{giro}");
         }
+    }
+
+    /// PDF de una página con ese contenido y una imagen `Im` opaca.
+    fn pdf(contenido: &str) -> Vec<u8> {
+        let objetos = [
+            "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+            "<</Type/Pages/Kids[3 0 R]/Count 1>>".into(),
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Contents 4 0 R/Resources<</XObject<</Im 5 0 R>>>>>>".into(),
+            contenido.into(),
+            "<</Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8/Length 1>>stream\nA\nendstream".into(),
+        ];
+        let mut datos = String::from("%PDF-1.4\n");
+        let mut indice = String::from("xref\n0 6\n0000000000 65535 f \n");
+        for (i, o) in objetos.iter().enumerate() {
+            indice += &format!("{:010} 00000 n \n", datos.len());
+            datos += &format!("{} 0 obj\n{o}\nendobj\n", i + 1);
+        }
+        let inicio = datos.len();
+        (datos + &indice + &format!("trailer<</Size 6/Root 1 0 R>>\nstartxref\n{inicio}\n%%EOF")).into_bytes()
+    }
+
+    fn limpiar(contenido: &str) -> String {
+        let mut pdf = leer(&pdf(&format!("<</Length {}>>stream\n{contenido}\nendstream", contenido.len())), None).unwrap();
+        let id = pdf.get_pages()[&1];
+        let mut recursos = heredado(&pdf, id, b"Resources").unwrap().as_dict().unwrap().clone();
+        let datos = contenido.as_bytes().to_vec();
+        let zona = Rect { x: 0.0, y: 0.0, ancho: 100.0, alto: 100.0 };
+        quitar_texto(&mut pdf, datos, &mut recursos, &zona).0.map_or(contenido.into(), |d| String::from_utf8(d).unwrap())
+    }
+
+    #[test]
+    fn solo_borra_el_texto_que_no_se_ve() {
+        let imagen = "q 100 0 0 100 0 0 cm /Im Do Q";
+        // Tapado por la imagen o invisible.
+        assert!(!limpiar(&format!("BT (a) Tj ET {imagen}")).contains("(a)"));
+        assert!(!limpiar("BT 3 Tr (a) Tj ET").contains("(a)"));
+        // Encima de la imagen, o la imagen no lo cubre, está recortada o el texto la recorta.
+        for visible in [
+            format!("{imagen} BT (a) Tj ET"),
+            "BT (a) Tj ET q 50 0 0 50 0 0 cm /Im Do Q".into(),
+            "BT (a) Tj ET q 0 0 40 40 re W n 100 0 0 100 0 0 cm /Im Do Q".into(),
+            format!("BT 7 Tr (a) Tj ET {imagen}"),
+        ] {
+            assert!(limpiar(&visible).contains("BDC (a) Tj EMC"), "{visible}");
+        }
+    }
+
+    #[test]
+    fn recupera_un_contenido_con_la_longitud_mal() {
+        let datos = pdf("<</Length 7>>\n\tstream\r\n\tq\r\n\t/Im Do\r\n\tQ\r\n\tendstream");
+        assert!(faltan_objetos(&leer(&datos, None).unwrap()));
+        let pdf = leer(&enderezar_finales(datos), None).unwrap();
+        assert!(!faltan_objetos(&pdf));
+        assert!(pdf.get_page_content(pdf.get_pages()[&1]).windows(6).any(|v| v == b"/Im Do"));
     }
 }

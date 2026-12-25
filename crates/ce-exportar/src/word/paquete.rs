@@ -70,7 +70,7 @@ impl Paquete {
             }
             Sitio::Fijo { detras } => self.fijo(caja, detras, descripcion, &grafico),
         };
-        format!("<w:r>{dibujo}</w:r>")
+        format!("<w:r><w:rPr><w:sz w:val=\"2\"/></w:rPr>{dibujo}</w:r>")
     }
 
     /// Línea recta dibujada en una posición fija de la página.
@@ -83,6 +83,22 @@ impl Paquete {
             emu(caja.ancho), emu(caja.alto)
         );
         let dibujo = self.fijo(caja, true, "", &forma);
+        format!("<w:r><mc:AlternateContent><mc:Choice Requires=\"wps\">{dibujo}</mc:Choice></mc:AlternateContent></w:r>")
+    }
+
+    /// Cuadro de texto en una posición fija de la página, para lo que va encima
+    /// de un dibujo o de otro texto.
+    pub fn cuadro(&mut self, caja: &Rect, contenido: &str) -> String {
+        let forma = format!(
+            "<a:graphic><a:graphicData uri=\"http://schemas.microsoft.com/office/word/2010/wordprocessingShape\"><wps:wsp>\
+             <wps:cNvSpPr txBox=\"1\"/><wps:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm>\
+             <a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>\
+             <wps:txbx><w:txbxContent>{contenido}</w:txbxContent></wps:txbx>\
+             <wps:bodyPr wrap=\"square\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"t\"><a:noAutofit/></wps:bodyPr>\
+             </wps:wsp></a:graphicData></a:graphic>",
+            emu(caja.ancho), emu(caja.alto)
+        );
+        let dibujo = self.fijo(caja, false, "", &forma);
         format!("<w:r><mc:AlternateContent><mc:Choice Requires=\"wps\">{dibujo}</mc:Choice></mc:AlternateContent></w:r>")
     }
 

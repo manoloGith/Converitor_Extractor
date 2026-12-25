@@ -15,6 +15,12 @@ fn sin_cifras(b: &Bloque) -> String {
     b.texto().chars().filter(|c| !c.is_ascii_digit()).collect::<String>().to_lowercase()
 }
 
+/// Un color `#rrggbb` que apenas se lee sobre el papel.
+fn es_claro(color: &str) -> bool {
+    let parte = |i: usize| color.get(i..i + 2).and_then(|c| u8::from_str_radix(c, 16).ok()).map_or(0.0, f32::from);
+    0.3 * parte(1) + 0.59 * parte(3) + 0.11 * parte(5) > 190.0
+}
+
 impl Creador<'_> {
     pub fn continuo(&mut self, vistas: &[PaginaVista]) -> String {
         let (ancho, alto) = vistas.first().map_or((595.0, 842.0), |v| (v.pagina.ancho, v.pagina.alto));
@@ -43,7 +49,7 @@ impl Creador<'_> {
                      <w:r><w:instrText xml:space=\"preserve\"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>\
                      <w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r></w:p>".to_string()
                 } else {
-                    self.parrafo_libre(v, &b.lineas, &estilo(b), b.alineacion, 0.0)
+                    self.parrafo_libre(v, &b.lineas, &estilo(b), b.alineacion, 0.0, true)
                 };
                 puestos.push(clave);
             }
@@ -99,7 +105,7 @@ impl Creador<'_> {
         if es_dibujo(b) {
             let Some(recorte) = &v.recortes[i] else {
                 // Sin imagen queda al menos su texto.
-                return if b.lineas.is_empty() { String::new() } else { self.parrafo_libre(v, &b.lineas, "", b.alineacion, 6.0) };
+                return if b.lineas.is_empty() { String::new() } else { self.parrafo_libre(v, &b.lineas, "", b.alineacion, 6.0, true) };
             };
             let f = (util / b.caja.ancho).min(1.0);
             let caja = Rect { ancho: b.caja.ancho * f, alto: b.caja.alto * f, ..b.caja };
@@ -109,22 +115,24 @@ impl Creador<'_> {
         if b.tipo == TipoBloque::Lista {
             return b.elementos_lista().iter().map(|e| self.elemento_libre(v, e)).collect();
         }
-        self.parrafo_libre(v, &b.lineas, &estilo(b), b.alineacion, 0.55 * self.tamano)
+        self.parrafo_libre(v, &b.lineas, &estilo(b), b.alineacion, 0.55 * self.tamano, true)
     }
 
     fn elemento_libre(&mut self, v: &PaginaVista, lineas: &[Linea]) -> String {
         let marca = lineas[0].palabras.first().filter(|_| lineas[0].palabras.len() > 1).and_then(|p| Marca::leer(&p.texto));
-        let Some(marca) = marca else { return self.parrafo_libre(v, lineas, "Lista", Alineacion::Izquierda, 3.0) };
+        let Some(marca) = marca else { return self.parrafo_libre(v, lineas, "Lista", Alineacion::Izquierda, 3.0, true) };
         let lista = self.paquete.numeracion.lista(&marca);
         let mut propias = lineas.to_vec();
         propias[0].palabras.remove(0);
-        let xml = self.parrafo_libre(v, &propias, "Lista", Alineacion::Izquierda, 3.0);
+        let xml = self.parrafo_libre(v, &propias, "Lista", Alineacion::Izquierda, 3.0, true);
         let numero = format!("<w:pStyle w:val=\"Lista\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"{lista}\"/></w:numPr>");
         xml.replacen("<w:pStyle w:val=\"Lista\"/>", &numero, 1)
     }
 
     /// Párrafo que Word reparte a su manera.
-    pub fn parrafo_libre(&self, v: &PaginaVista, lineas: &[Linea], estilo: &str, alineacion: Alineacion, despues: f32) -> String {
+    ///
+    /// `sobre_papel` indica que no lleva fondo: la letra muy clara se escribe en negro.
+    pub fn parrafo_libre(&self, v: &PaginaVista, lineas: &[Linea], estilo: &str, alineacion: Alineacion, despues: f32, sobre_papel: bool) -> String {
         let mut s = String::from("<w:p><w:pPr>");
         if !estilo.is_empty() {
             s += &format!("<w:pStyle w:val=\"{estilo}\"/>");
@@ -138,7 +146,10 @@ impl Creador<'_> {
         s += &format!("<w:spacing w:before=\"0\" w:after=\"{}\"/><w:jc w:val=\"{jc}\"/></w:pPr>", vigesimas(despues));
         let mut texto = Texto::default();
         for t in tramos_parrafo(lineas) {
-            let letra = self.letra(v, t.palabra);
+            let mut letra = self.letra(v, t.palabra);
+            if let Some(e) = letra.estilo.as_mut().filter(|e| sobre_papel && es_claro(&e.color)) {
+                e.color = "#000000".into();
+            }
             match t.separador {
                 Some('\n') => texto.marca("<w:br/>"),
                 Some(_) => texto.anadir(" ", &Letra { subrayada: false, ..letra.clone() }),

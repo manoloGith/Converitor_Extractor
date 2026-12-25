@@ -158,7 +158,7 @@ fn fecha(texto: &str) -> Option<ExcelDateTime> {
         _ => return None,
     };
     let dia = numero_corto(dia)?;
-    let bisiesto = anyo_completo % 4 == 0 && (anyo_completo % 100 != 0 || anyo_completo % 400 == 0);
+    let bisiesto = anyo_completo.is_multiple_of(4) && (!anyo_completo.is_multiple_of(100) || anyo_completo.is_multiple_of(400));
     let dias = match mes {
         2 => 28 + u8::from(bisiesto),
         4 | 6 | 9 | 11 => 30,
@@ -221,7 +221,7 @@ mod pruebas {
     #[test]
     fn la_columna_aclara_el_punto_decimal() {
         let c = Columna::nueva(["12.5", "3.14", "7"].iter().map(|t| t.to_string()));
-        assert!(matches!(c.leer("3.14"), Valor::Numero { valor, .. } if (valor - 3.14).abs() < 1e-9));
+        assert!(matches!(c.leer("3.25"), Valor::Numero { valor, .. } if (valor - 3.25).abs() < 1e-9));
     }
 
     #[test]

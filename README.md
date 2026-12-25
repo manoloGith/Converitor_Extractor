@@ -94,6 +94,27 @@ correos y número de factura.
 La plantilla guarda palabras de la muestra para reconocer el impreso. Tenlo en
 cuenta antes de compartirla si la muestra tiene datos personales.
 
+## Exportar
+
+```
+converitor analizar documento.pdf --exportar word,excel,pdf
+converitor exportar documento\documento.json documento.pdf -f word
+```
+
+La primera orden analiza y exporta. La segunda parte de un análisis ya hecho,
+por ejemplo después de corregirlo.
+
+| Formato | Resultado |
+| --- | --- |
+| `word` | Word lo más parecido posible al original |
+| `word-continuo` | Word con el texto seguido, para reescribirlo |
+| `excel` | Una hoja por tabla, con números y fechas para calcular |
+| `pdf` | El mismo PDF con el texto reconocido, para buscar y copiar |
+| `pdfa` | PDF/A-2u, para archivar |
+
+Con `--resaltar-dudas`, Word y Excel marcan en amarillo lo que el OCR leyó con
+dudas. No hace falta tener Office.
+
 ## Cómo aprende
 
 El núcleo lleva una IA pequeña que corrige los errores del OCR. Viene entrenada
@@ -154,6 +175,7 @@ izquierda de la página ya enderezada.
 ```
 cargo test
 cargo test --release -p ce-nucleo -p ce-campos --test pdf_de_prueba -- --ignored
+cargo test --release -p ce-exportar --test exportacion -- --ignored
 ```
 
 La segunda orden pasa los PDF de `pruebas/pdf` por el núcleo completo y necesita

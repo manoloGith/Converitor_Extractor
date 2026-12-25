@@ -5,7 +5,7 @@ use super::xml::{Letra, Texto, vigesimas};
 use super::Creador;
 use crate::aspecto::{Color, PaginaVista};
 use crate::{CONFIANZA_DUDOSA, metricas};
-use ce_modelo::{Alineacion, Linea, Palabra, Tramo, tramos_parrafo};
+use ce_modelo::{Alineacion, Linea, Palabra, Rect, Tramo, tramos_parrafo};
 
 /// Espacio donde se escribe: la página, una columna o una celda.
 #[derive(Clone, Copy)]
@@ -86,7 +86,10 @@ fn encajar(renglones: &[Renglon], original: f32, justificado: bool) -> Ajuste {
     let (ancho, separacion) = if justificado {
         let sobra = |r: &Renglon| (original * (1.0 - HOLGURA) - r.ancho) / r.letras.max(1.0);
         let t = renglones.iter().map(sobra).fold(0.0, f32::min);
-        (original, ((t * 20.0).floor() / 20.0).max(-0.8))
+        let separacion = ((t * 20.0).floor() / 20.0).max(-0.8);
+        // Si ni así cabe, más vale salirse un poco que ocupar otro renglón.
+        let necesario = renglones.iter().map(|r| r.ancho + separacion * r.letras).fold(0.0, f32::max);
+        (original.max(necesario / (1.0 - HOLGURA)), separacion)
     } else {
         let maximo = renglones.iter().filter(|r| r.siguiente > 0.0).map(con_siguiente).fold(f32::MAX, f32::min);
         // Lejos de los dos límites, por si el equipo tiene otra versión de la fuente.
@@ -101,12 +104,16 @@ fn encajar(renglones: &[Renglon], original: f32, justificado: bool) -> Ajuste {
 
 /// Corta los renglones en párrafos: donde hay un cambio de línea a propósito o
 /// un renglón con huecos grandes, como en un formulario.
-fn partir<'a>(lineas: &'a [Linea], f: &Formato) -> Vec<&'a [Linea]> {
-    let con_huecos: Vec<bool> = lineas.iter().map(|l| !huecos(l).is_empty()).collect();
+fn partir(lineas: &[Linea], unido: bool) -> Vec<&[Linea]> {
+    let con_huecos: Vec<bool> = lineas.iter().map(|l| !huecos(l).is_empty() || con_relleno(l)).collect();
+    let otro_tamano = |i: usize| {
+        let razon = tamano(&lineas[i]) / tamano(&lineas[i - 1]);
+        !(0.8..1.25).contains(&razon)
+    };
     let mut cortes = vec![0];
     for t in tramos_parrafo(lineas) {
-        let nuevo = t.separador == Some('\n') && !f.unido
-            || t.linea > 0 && (con_huecos[t.linea] || con_huecos[t.linea - 1]);
+        let nuevo = t.separador == Some('\n') && !unido
+            || t.linea > 0 && (con_huecos[t.linea] || con_huecos[t.linea - 1] || otro_tamano(t.linea));
         if t.linea > *cortes.last().unwrap_or(&0) && nuevo {
             cortes.push(t.linea);
         }
@@ -115,10 +122,53 @@ fn partir<'a>(lineas: &'a [Linea], f: &Formato) -> Vec<&'a [Linea]> {
     cortes.windows(2).filter(|w| w[0] < w[1]).map(|w| &lineas[w[0]..w[1]]).collect()
 }
 
+/// Tamaño de letra de un párrafo y distancia entre sus renglones.
+fn medidas(v: &PaginaVista, lineas: &[Linea]) -> (f32, f32) {
+    let letra = lineas.iter().map(tamano).fold(0.0, f32::max);
+    let [primera, .., ultima] = lineas else { return (letra, 1.2 * letra) };
+    let paso = (v.base(ultima) - v.base(primera)) / (lineas.len() - 1) as f32;
+    (letra, paso.clamp(0.85 * letra, 4.0 * letra))
+}
+
+/// Dónde empieza el primer renglón, contando el espacio que Word deja encima.
+pub fn comienzo(v: &PaginaVista, lineas: &[Linea], unido: bool) -> Option<f32> {
+    let primera = lineas.first()?;
+    let grupo = *partir(lineas, unido).first()?;
+    Some(v.base(primera) - SOBRE_BASE * medidas(v, grupo).1)
+}
+
+/// Letra capital de un párrafo y sus renglones, con los que la rodean desde el margen.
+pub fn con_capital(lineas: &[Linea]) -> Option<(&Palabra, Vec<Linea>)> {
+    let (capital, resto) = lineas.split_first()?;
+    let [letra] = &capital.palabras[..] else { return None };
+    let al_lado = |l: &&Linea| capital.caja.contiene((letra.caja.centro().0, l.caja.centro().1)) && l.caja.x >= letra.caja.centro().0;
+    let rodean = resto.iter().take_while(al_lado).count();
+    if rodean < 2 || rodean == resto.len() || letra.texto.chars().count() > 2 || !letra.texto.contains(char::is_alphanumeric) {
+        return None;
+    }
+    let mut resto = resto.to_vec();
+    let margen = resto[rodean..].iter().map(|l| l.caja.x).fold(letra.caja.x, f32::min);
+    for l in &mut resto[..rodean] {
+        l.caja = Rect::desde_bordes(margen, l.caja.y, l.caja.derecha(), l.caja.abajo());
+    }
+    Some((letra, resto))
+}
+
+/// Renglón con puntos o rayas para rellenar a mano.
+fn con_relleno(l: &Linea) -> bool {
+    l.palabras.iter().any(|p| ["....", "____", "……"].iter().any(|r| p.texto.contains(r)))
+}
+
 /// Palabras que van muy separadas de la anterior: su posición en el renglón.
 fn huecos(l: &Linea) -> Vec<usize> {
+    let hueco = |i: usize| l.palabras[i].caja.x - l.palabras[i - 1].caja.derecha();
+    let mayor = (1..l.palabras.len()).map(hueco).fold(0.0, f32::max);
+    // Si todos son grandes y parecidos, es un renglón justificado con pocas palabras.
+    if l.palabras.len() > 2 && (1..l.palabras.len()).all(|i| hueco(i) > 0.5 * mayor) {
+        return Vec::new();
+    }
     let limite = 2.5 * tamano(l);
-    (1..l.palabras.len()).filter(|&i| l.palabras[i].caja.x - l.palabras[i - 1].caja.derecha() > limite).collect()
+    (1..l.palabras.len()).filter(|&i| hueco(i) > limite).collect()
 }
 
 impl Creador<'_> {
@@ -140,10 +190,28 @@ impl Creador<'_> {
             f.alineacion = Alineacion::Izquierda;
         }
         let mut s = String::new();
-        for grupo in partir(lineas, &f) {
+        for grupo in partir(lineas, f.unido) {
             s += &self.parrafo(v, grupo, &f, region, cursor);
         }
         s
+    }
+
+    /// Letra capital, que Word rodea con los primeros renglones de `resto`.
+    pub fn capital(&self, v: &PaginaVista, capital: &Palabra, resto: &[Linea], region: Region) -> String {
+        let rodean = resto.iter().take_while(|l| l.caja.centro().1 < capital.caja.abajo()).count();
+        let alto = medidas(v, resto).1 * rodean as f32;
+        let mut letra = self.letra(v, capital);
+        if let Some(e) = &mut letra.estilo {
+            e.tamano = e.tamano.min(1.2 * alto);
+        }
+        let mut texto = Texto::default();
+        texto.anadir(&capital.texto, &letra);
+        format!(
+            "<w:p><w:pPr><w:keepNext/><w:framePr w:dropCap=\"drop\" w:lines=\"{rodean}\" w:hSpace=\"40\" w:wrap=\"around\" \
+             w:vAnchor=\"text\" w:hAnchor=\"text\"/><w:spacing w:before=\"0\" w:after=\"0\" w:line=\"{}\" w:lineRule=\"exact\"/>\
+             <w:ind w:left=\"{}\"/><w:textAlignment w:val=\"baseline\"/></w:pPr>{}</w:p>",
+            vigesimas(alto), vigesimas(capital.caja.x - region.x).max(0), texto.terminar()
+        )
     }
 
     fn parrafo(&mut self, v: &PaginaVista, lineas: &[Linea], f: &Formato, region: Region, cursor: &mut f32) -> String {
@@ -162,9 +230,10 @@ impl Creador<'_> {
 
         // Altura: todos los renglones a la misma distancia, la media del original.
         let n = lineas.len();
-        let (primera, ultima) = (v.base(&lineas[0]), v.base(&lineas[n - 1]));
-        let letra = lineas.iter().map(tamano).fold(0.0, f32::max);
-        let paso = if n > 1 { ((ultima - primera) / (n - 1) as f32).clamp(0.85 * letra, 4.0 * letra) } else { 1.2 * letra };
+        let primera = v.base(&lineas[0]);
+        let (letra, paso) = medidas(v, lineas);
+        // Un renglón suelto muy pegado al de arriba se aprieta para no bajar.
+        let paso = if n == 1 { paso.min((primera - *cursor) / SOBRE_BASE).max(0.8 * letra) } else { paso };
         // En una tabla apretada, los renglones se juntan para no agrandar la fila.
         let paso = f.suelo.map_or(paso, |suelo| paso.min((suelo - *cursor) / n as f32).max(0.7 * letra));
         let margen = f.suelo.map_or(f32::MAX, |suelo| suelo - *cursor - paso * n as f32);
@@ -177,12 +246,15 @@ impl Creador<'_> {
         let (mut medido, mut calculado, mut letras) = (0.0, 0.0, 0.0);
         for t in tramos.iter().filter(|t| t.texto.chars().count() >= 3 && t.texto == t.palabra.texto) {
             medido += t.palabra.caja.ancho;
-            calculado += ancho_texto(t.texto, t.palabra);
+            // La caja de una palabra leída por OCR es la de su tinta, que no llega a
+            // los bordes de la primera y la última letra.
+            let bordes = if t.palabra.confianza < 1.0 { 0.1 * t.palabra.estilo.as_ref().map_or(0.0, |e| e.tamano) } else { 0.0 };
+            calculado += ancho_texto(t.texto, t.palabra) - bordes;
             letras += t.texto.chars().count() as f32;
         }
         let proporcion = if letras >= 3.0 && calculado > 0.0 { medido / calculado } else { 1.0 };
         let escala = if proporcion < 0.97 { proporcion.max(0.4) } else { 1.0 };
-        let espaciado = if proporcion > 1.04 { ((medido - calculado) / letras * 20.0).round() / 20.0 } else { 0.0 };
+        let espaciado = if proporcion > 1.04 && letras >= 5.0 && f.suelo.is_none() { ((medido - calculado) / letras * 20.0).round() / 20.0 } else { 0.0 };
 
         // Anchura de cada renglón tal como lo escribirá Word.
         let mut renglones = vec![Renglon::default(); n];
@@ -225,7 +297,9 @@ impl Creador<'_> {
         let Ajuste { mut ancho, separacion, cambios } = encajar(&renglones, derecha - izquierda, justificado);
         if n == 1 {
             // Un solo renglón: se deja sitio de sobra para que no se parta.
-            ancho = renglones[0].ancho * 1.03 + 1.0;
+            let palabras = &lineas[0].palabras;
+            let saltos: f32 = huecos(&lineas[0]).iter().map(|&i| palabras[i].caja.x - palabras[i - 1].caja.derecha()).sum();
+            ancho = renglones[0].ancho * 1.12 + saltos + 1.0;
         }
         let porcentaje = if escala < 1.0 { (escala * 100.0).round() as u16 } else { 0 };
         let retoque = Letra { separacion: separacion + espaciado, escala: porcentaje, ..Default::default() };

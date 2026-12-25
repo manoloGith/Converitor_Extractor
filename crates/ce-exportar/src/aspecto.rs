@@ -128,12 +128,19 @@ fn medir_pagina(pagina: &Pagina, imagen: Option<RgbImage>) -> (PaginaVista, Vec<
     let mut medidas = Vec::with_capacity(n);
     for b in &pagina.bloques {
         let mut del_bloque = Vec::new();
-        for l in renglones(b) {
-            let (base, palabras) = lienzo.medir_linea(l);
+        let celdas = b.tabla.iter().flat_map(|t| &t.celdas).flat_map(|c| c.lineas.iter().map(|l| (l, Some(&c.caja))));
+        for (l, celda) in b.lineas.iter().map(|l| (l, None)).chain(celdas) {
+            let (base, palabras) = lienzo.medir_linea(l, celda);
             v.bases.push((l.caja, base));
             del_bloque.extend(palabras);
         }
         medidas.push(del_bloque);
+    }
+    // Un texto que casi no se distingue del fondo se deja en la imagen.
+    for (b, m) in v.pagina.bloques.iter_mut().zip(&medidas) {
+        if b.tabla.is_none() && !b.lineas.is_empty() && b.palabras().all(|p| p.estilo.is_none()) && m.iter().all(|m| m.grosor == 0.0) {
+            b.tipo = TipoBloque::Imagen;
+        }
     }
     ajustar_cajas(&mut v, &medidas);
     let pagina = &v.pagina.clone();
@@ -229,7 +236,10 @@ fn caja_de(s: &Segmento) -> Rect {
 
 /// Texto en vertical o que el OCR no ha entendido.
 fn sin_escribir(b: &Bloque) -> bool {
-    let vertical = |p: &Palabra| p.texto.chars().count() >= 3 && p.caja.alto > 1.5 * p.caja.ancho;
+    let vertical = |p: &Palabra| {
+        let limite = if p.texto.chars().count() >= 3 { 1.5 } else { 6.0 };
+        p.caja.alto > limite * p.caja.ancho
+    };
     let (total, verticales) = b.palabras().fold((0, 0), |(t, v), p| (t + 1, v + usize::from(vertical(p))));
     let mut confianzas: Vec<f32> = b.palabras().map(|p| p.confianza).collect();
     verticales * 2 > total || mediana(&mut confianzas).is_some_and(|c| c < 0.45)
@@ -276,10 +286,15 @@ impl Lienzo<'_> {
     }
 
     /// Mide la línea de base de un renglón y el aspecto de sus palabras.
-    fn medir_linea(&self, linea: &Linea) -> (f32, Vec<Medida>) {
+    ///
+    /// `celda` es la de la tabla en la que está, para no medir sus bordes.
+    fn medir_linea(&self, linea: &Linea, celda: Option<&Rect>) -> (f32, Vec<Medida>) {
         let e = self.escala;
         let alto = linea.caja.alto;
-        let margen = Rect { x: linea.caja.x - 0.4 * alto, ancho: linea.caja.ancho + 0.8 * alto, ..linea.caja };
+        let mut margen = Rect { x: linea.caja.x - 0.4 * alto, ancho: linea.caja.ancho + 0.8 * alto, ..linea.caja };
+        if let Some(c) = celda.map(|c| c.ampliar(-1.5)).filter(|c| c.dentro_de(&margen) < 1.0 && c.solape_x(&margen) > 0.0 && c.solape_y(&margen) > 0.5 * alto) {
+            margen = Rect::desde_bordes(margen.x.max(c.x), margen.y.max(c.y), margen.derecha().min(c.derecha()), margen.abajo().min(c.abajo()));
+        }
         let (x0, y0, x1, y1) = self.pixeles(&margen);
         let sin_medir = || {
             let palabras = linea.palabras.iter().map(|p| Medida { x: p.caja.x, ancho: p.caja.ancho, altura: None, grosor: 0.0, color: [0; 3], inclinada: false });
@@ -290,13 +305,7 @@ impl Lienzo<'_> {
             return sin_medir();
         }
         let luces: Vec<f32> = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| luz(self.imagen.get_pixel(x, y))).collect();
-        // El papel es el tono más habitual y la tinta, el más alejado de él: la
-        // letra también puede ser clara sobre un fondo oscuro.
-        let mut orden = luces.clone();
-        orden.sort_unstable_by(f32::total_cmp);
-        let papel = orden[orden.len() / 2];
-        let (oscuro, claro) = (orden[orden.len() / 50], orden[orden.len() - 1 - orden.len() / 50]);
-        let tinta = if papel - oscuro >= claro - papel { oscuro } else { claro };
+        let (papel, tinta) = papel_y_tinta(&luces);
         if (papel - tinta).abs() < 25.0 {
             return sin_medir();
         }
@@ -317,7 +326,10 @@ impl Lienzo<'_> {
             let holgura = 0.35 * alto;
             let a = ((izquierda.max(p.caja.x - holgura) * e) as usize).saturating_sub(x0 as usize).min(w);
             let b = ((derecha.min(p.caja.derecha() + holgura) * e) as usize).saturating_sub(x0 as usize).clamp(a, w);
-            let columnas: Vec<usize> = (a..b).filter(|&x| (0..h).any(|y| hay(x, y))).collect();
+            let columnas: Vec<usize> = (a..b)
+                // Una columna llena de arriba abajo es el borde de un recuadro.
+                .filter(|&x| (1..=h * 9 / 10).contains(&(0..h).filter(|&y| hay(x, y)).count()))
+                .collect();
             let (Some(&primera), Some(&ultima)) = (columnas.first(), columnas.last()) else {
                 return Medida { x: p.caja.x, ancho: p.caja.ancho, altura: None, grosor: 0.0, color: [0; 3], inclinada: false };
             };
@@ -325,7 +337,8 @@ impl Lienzo<'_> {
             let medible = !p.texto.contains(['Á', 'É', 'Í', 'Ó', 'Ú', 'Ü', 'Ñ', '(', '/', '"'])
                 && p.texto.contains(|c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || "bdhkl".contains(c));
             let techo = (0..h).find(|&y| (primera..=ultima).any(|x| hay(x, y)));
-            let altura = techo.filter(|_| medible).map(|t| base - (y0 as f32 + t as f32) / e).filter(|a| *a > 0.0);
+            // Si toca el borde de la zona es una raya o la letra de otro renglón.
+            let altura = techo.filter(|t| medible && *t > 1).map(|t| base - (y0 as f32 + t as f32) / e).filter(|a| *a > 0.0);
             let (mut area, mut borde) = (0.0f32, 0.0f32);
             let mut colores = [const { Vec::new() }; 3];
             for y in 1..h {
@@ -509,24 +522,57 @@ impl Lienzo<'_> {
         zonas
     }
 
-    /// Tapa una zona con el color que la rodea.
+    /// Borra el texto de una zona y rellena cada letra con lo que tiene a los lados.
     fn borrar(&self, imagen: &mut RgbImage, r: &Rect) {
-        let r = Rect { x: r.x - 1.5, y: r.y - 0.5, ancho: r.ancho + 3.0, alto: r.alto + 1.0 };
+        let r = r.ampliar(0.15 * r.alto);
         let (x0, y0, x1, y1) = self.pixeles(&r);
-        if x1 <= x0 || y1 <= y0 {
+        let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
+        if w < 4 || h < 4 {
             return;
         }
-        // Columna a columna, para seguir los degradados.
-        for x in x0..x1 {
-            let arriba = self.imagen.get_pixel(x, y0).0;
-            let abajo = self.imagen.get_pixel(x, y1 - 1).0;
-            for y in y0..y1 {
-                let f = (y - y0) as f32 / (y1 - y0) as f32;
-                let c = |k: usize| (f32::from(arriba[k]) * (1.0 - f) + f32::from(abajo[k]) * f) as u8;
-                imagen.put_pixel(x, y, Rgb([c(0), c(1), c(2)]));
+        let luces: Vec<f32> = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| luz(self.imagen.get_pixel(x, y))).collect();
+        let (papel, tinta) = papel_y_tinta(&luces);
+        let es_tinta: Vec<bool> = luces.iter().map(|v| (v - papel) / (tinta - papel) > 0.2).collect();
+        // Se ensancha un poco para llevarse el borde difuminado de las letras.
+        let m = (0.8 * self.escala).ceil() as usize;
+        let mut tapar = vec![false; w * h];
+        for (i, _) in es_tinta.iter().enumerate().filter(|(_, t)| **t) {
+            let (x, y) = (i % w, i / w);
+            for v in y.saturating_sub(m)..(y + m + 1).min(h) {
+                tapar[v * w + x.saturating_sub(m)..v * w + (x + m + 1).min(w)].fill(true);
+            }
+        }
+        for y in 0..h {
+            let mut x = 0;
+            while x < w {
+                if !tapar[y * w + x] {
+                    x += 1;
+                    continue;
+                }
+                let fin = (x..w).find(|&k| !tapar[y * w + k]).unwrap_or(w);
+                let color = |x: usize| imagen.get_pixel(x0 + x as u32, y0 + y as u32).0;
+                let papel = [papel as u8; 3];
+                let izquierda = if x > 0 { color(x - 1) } else if fin < w { color(fin) } else { papel };
+                let derecha = if fin < w { color(fin) } else { izquierda };
+                for k in x..fin {
+                    let f = (k - x + 1) as f32 / (fin - x + 1) as f32;
+                    let mezcla = std::array::from_fn(|c| (f32::from(izquierda[c]) * (1.0 - f) + f32::from(derecha[c]) * f) as u8);
+                    imagen.put_pixel(x0 + k as u32, y0 + y as u32, Rgb(mezcla));
+                }
+                x = fin;
             }
         }
     }
+}
+
+/// Luz del papel, que es la más habitual, y de la tinta, que es la más alejada
+/// de ella: la letra también puede ser clara sobre un fondo oscuro.
+fn papel_y_tinta(luces: &[f32]) -> (f32, f32) {
+    let mut orden = luces.to_vec();
+    orden.sort_unstable_by(f32::total_cmp);
+    let papel = orden[orden.len() / 2];
+    let (oscuro, claro) = (orden[orden.len() / 50], orden[orden.len() - 1 - orden.len() / 50]);
+    (papel, if papel - oscuro >= claro - papel { oscuro } else { claro })
 }
 
 /// Reparte las líneas dibujadas entre bordes de tabla, subrayados y separadores.
@@ -578,9 +624,17 @@ fn clasificar_segmentos(v: &mut PaginaVista, segmentos: Vec<Segmento>, lienzo: &
             .filter(|p| p.caja.solape_x(&r) > 0.7 * p.caja.ancho)
             .collect();
         let con_texto = Rect::envolver(encima.iter().map(|p| &p.caja)).map_or(0.0, |c| c.solape_x(&r));
-        if con_texto > 0.8 * r.ancho && s.horizontal {
+        // El lado de un recuadro tiene otra línea en alguna punta.
+        let de_recuadro = segmentos.iter().any(|o| {
+            o.horizontal != s.horizontal
+                && (o.posicion - s.desde).abs().min((o.posicion - s.hasta).abs()) < 3.0
+                && o.desde < s.posicion + 3.0 && o.hasta > s.posicion - 3.0
+        });
+        let trazo_de_letra = !s.horizontal && !de_recuadro
+            && bloques.iter().any(|b| !b.lineas.is_empty() && r.dentro_de(&b.caja) > 0.8);
+        if con_texto > 0.8 * r.ancho && s.horizontal && !de_recuadro {
             subrayadas.extend(encima.iter().map(|p| clave(&p.caja)));
-        } else if !s.horizontal && bloques.iter().any(|b| !b.lineas.is_empty() && r.dentro_de(&b.caja) > 0.8) {
+        } else if trazo_de_letra {
             // Una raya vertical en medio de un texto es un trazo de letra o suciedad.
         } else {
             reglas.push(Regla { segmento: *s, color: tinta(lienzo.color_de_linea(s, papel)) });
@@ -673,13 +727,16 @@ fn dar_estilo(vistas: &mut [PaginaVista], medidas: &[Vec<Vec<Medida>>]) {
             // Si la anchura y la altura no cuadran, la letra es estrecha o está
             // espaciada: manda la altura y la anchura se corrige al escribir.
             let mut alturas: Vec<f32> = m.iter().filter_map(|m| m.altura).collect();
-            if alturas.len() * 4 >= m.len() && let Some(a) = mediana(&mut alturas) {
+            if b.tabla.is_none() && alturas.len() * 4 >= m.len() && let Some(a) = mediana(&mut alturas) {
                 let por_altura = a / metricas::altura_mayuscula(fuente);
                 if !(0.84..1.16).contains(&(tamano / por_altura)) {
                     tamano = por_altura;
                 }
             }
-            let tamano = tamano.clamp(4.0, 200.0);
+            // Un rótulo con adornos parece más alto de lo que es.
+            let mut altos: Vec<f32> = b.lineas.iter().map(|l| l.caja.alto).collect();
+            let tope = mediana(&mut altos).unwrap_or(200.0);
+            let tamano = tamano.min(tope).clamp(4.0, 200.0);
             let color = std::array::from_fn(|k| {
                 let mut c: Vec<f32> = m.iter().filter(|m| m.grosor > 0.0).map(|m| f32::from(m.color[k])).collect();
                 mediana(&mut c).unwrap_or(0.0) as u8
@@ -702,24 +759,44 @@ fn dar_estilo(vistas: &mut [PaginaVista], medidas: &[Vec<Vec<Medida>>]) {
         pesos.retain(|(u, _)| (u / centro - 1.0).abs() >= 0.08);
     }
 
-    for (v, letras) in vistas.iter_mut().zip(letras) {
-        for (b, letra) in v.pagina.bloques.iter_mut().zip(letras) {
+    for ((v, letras), medidas) in vistas.iter_mut().zip(letras).zip(medidas) {
+        for ((b, letra), medidas) in v.pagina.bloques.iter_mut().zip(letras).zip(medidas) {
             if let Some(l) = letra {
                 let comun = tamanos.iter().find(|t| (l.tamano / **t - 1.0).abs() < 0.08).copied().unwrap_or(l.tamano);
-                let color = format!("#{:02x}{:02x}{:02x}", l.color[0], l.color[1], l.color[2]);
-                for (p, negrita) in b.palabras_mut().zip(l.negritas) {
+                let en_hexadecimal = |c: Color| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
+                let color = en_hexadecimal(l.color);
+                let por_renglon = tamanos_por_renglon(b, medidas, l.fuente, comun);
+                for (((p, negrita), m), tamano) in b.palabras_mut().zip(l.negritas).zip(medidas).zip(por_renglon) {
+                    let distancia: u32 = (0..3).map(|k| u32::from(tinta(m.color)[k].abs_diff(l.color[k]))).sum();
+                    let propio = distancia > 110 && m.grosor > 0.0 && p.texto.chars().count() >= 3;
                     p.estilo.get_or_insert_with(|| Estilo {
                         fuente: l.fuente.into(),
-                        tamano: (comun * 2.0).round() / 2.0,
+                        tamano: (tamano * 2.0).round() / 2.0,
                         negrita,
                         cursiva: l.cursiva,
-                        color: color.clone(),
+                        color: if propio { en_hexadecimal(tinta(m.color)) } else { color.clone() },
                     });
                 }
             }
             nombrar_fuentes(b);
         }
     }
+}
+
+/// Tamaño de cada palabra: el del bloque, salvo en los renglones que son
+/// claramente mayores o menores, como en un rótulo.
+fn tamanos_por_renglon(b: &Bloque, medidas: &[Medida], fuente: &str, comun: f32) -> Vec<f32> {
+    let mut medidas = medidas.iter();
+    let mut salida = Vec::with_capacity(medidas.len());
+    for l in renglones(b) {
+        let n = l.palabras.len();
+        let mut alturas: Vec<f32> = medidas.by_ref().take(n).filter_map(|m| m.altura).collect();
+        let letras: usize = l.palabras.iter().map(|p| p.texto.chars().count()).sum();
+        let propio = mediana(&mut alturas).map(|a| (a / metricas::altura_mayuscula(fuente)).min(l.caja.alto));
+        let distinto = propio.filter(|t| b.tabla.is_none() && letras >= 4 && !(0.75..1.3).contains(&(t / comun)));
+        salida.extend(std::iter::repeat_n(distinto.unwrap_or(comun), n));
+    }
+    salida
 }
 
 /// Cambia las fuentes del PDF que Word no tendrá por la más parecida que sí.

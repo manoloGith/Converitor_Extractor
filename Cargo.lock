@@ -1011,6 +1011,7 @@ version = "0.1.0"
 dependencies = [
  "ce-estructura",
  "ce-modelo",
+ "ce-nucleo",
  "ce-pdf",
  "image",
  "lopdf",

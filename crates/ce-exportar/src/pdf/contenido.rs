@@ -3,6 +3,7 @@
 //! Solo se busca lo necesario para retirar el texto que dejaron otros OCR. Lo
 //! demás se conserva byte a byte.
 
+use ce_modelo::Rect;
 use std::ops::Range;
 
 /// Matriz de transformación de PDF.
@@ -22,12 +23,48 @@ pub fn multiplicar(a: &Matriz, b: &Matriz) -> Matriz {
     ]
 }
 
+/// Rectángulo que ocupa otro después de transformarlo.
+pub fn transformar(m: &Matriz, r: &Rect) -> Rect {
+    let punto = |x: f32, y: f32| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+    let puntos = [punto(r.x, r.y), punto(r.derecha(), r.y), punto(r.x, r.abajo()), punto(r.derecha(), r.abajo())];
+    let borde = |f: fn(f32, f32) -> f32, eje: fn(&(f32, f32)) -> f32| puntos.iter().map(eje).reduce(f).unwrap_or(0.0);
+    Rect::desde_bordes(
+        borde(f32::min, |p| p.0),
+        borde(f32::min, |p| p.1),
+        borde(f32::max, |p| p.0),
+        borde(f32::max, |p| p.1),
+    )
+}
+
 /// Parte del estado gráfico que interesa.
 #[derive(Clone, Copy)]
 pub struct Estado {
     pub matriz: Matriz,
-    /// El modo de dibujo del texto es invisible (3 o 7).
-    pub invisible: bool,
+    /// Modo de dibujo del texto. Desde el 4 también recorta lo que se dibuja después.
+    pub modo: u8,
+    /// Zona a la que se limita el dibujo, si se sabe que es un rectángulo.
+    pub recorte: Recorte,
+    /// Lo que se dibuja puede dejar ver lo que hay debajo.
+    pub transparente: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum Recorte {
+    Ninguno,
+    Rectangulo(Rect),
+    /// Otra forma.
+    Otro,
+}
+
+impl Estado {
+    pub fn inicial() -> Self {
+        Self { matriz: IDENTIDAD, modo: 0, recorte: Recorte::Ninguno, transparente: false }
+    }
+
+    /// El texto no se dibuja ni influye en lo demás.
+    pub fn invisible(&self) -> bool {
+        self.modo == 3
+    }
 }
 
 pub enum Orden<'a> {
@@ -35,15 +72,20 @@ pub enum Orden<'a> {
     Texto { rango: Range<usize>, operador: &'a [u8], operandos: Vec<&'a [u8]> },
     /// Dibuja una imagen o un formulario con nombre.
     Objeto { nombre: &'a [u8] },
+    /// Aplica un estado gráfico con nombre.
+    Grafico { nombre: &'a [u8] },
 }
 
 /// Recorre las órdenes de dibujo, siguiendo el estado gráfico.
 ///
 /// Devuelve cuántas `q` quedan sin cerrar.
-pub fn recorrer<'a>(datos: &'a [u8], inicial: Estado, mut f: impl FnMut(Orden<'a>, &Estado)) -> usize {
+pub fn recorrer<'a>(datos: &'a [u8], inicial: Estado, mut f: impl FnMut(Orden<'a>, &mut Estado)) -> usize {
     let mut estado = inicial;
     let mut pila = Vec::new();
     let mut operandos: Vec<Range<usize>> = Vec::new();
+    // Trazado en curso: su rectángulo si solo tiene uno, y si va a recortar.
+    let mut trazado = Recorte::Ninguno;
+    let mut recorta = false;
     let mut i = 0;
     while let Some(ficha) = siguiente(datos, i) {
         i = ficha.end;
@@ -63,16 +105,46 @@ pub fn recorrer<'a>(datos: &'a [u8], inicial: Estado, mut f: impl FnMut(Orden<'a
                     estado.matriz = multiplicar(&m, &estado.matriz);
                 }
             }
-            b"Tr" => estado.invisible = matches!(numeros()[..], [3.0 | 7.0]),
-            b"Do" => {
+            b"Tr" => estado.modo = numeros().first().map_or(0, |&n| n as u8),
+            b"Do" | b"gs" => {
                 if let Some(nombre) = operandos.last().and_then(|r| datos[r.clone()].strip_prefix(b"/")) {
-                    f(Orden::Objeto { nombre }, &estado);
+                    let orden = if t == b"Do" { Orden::Objeto { nombre } } else { Orden::Grafico { nombre } };
+                    f(orden, &mut estado);
                 }
+            }
+            b"re" => {
+                trazado = match (<[f32; 4]>::try_from(numeros()), trazado) {
+                    (Ok([x, y, ancho, alto]), Recorte::Ninguno) => {
+                        let r = Rect::desde_bordes(x.min(x + ancho), y.min(y + alto), x.max(x + ancho), y.max(y + alto));
+                        Recorte::Rectangulo(transformar(&estado.matriz, &r))
+                    }
+                    _ => Recorte::Otro,
+                }
+            }
+            b"m" | b"l" | b"c" | b"v" | b"y" => trazado = Recorte::Otro,
+            b"W" | b"W*" => recorta = true,
+            b"n" | b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" => {
+                if std::mem::take(&mut recorta) {
+                    estado.recorte = match (estado.recorte, trazado) {
+                        (Recorte::Ninguno, r) => r,
+                        (Recorte::Rectangulo(a), Recorte::Rectangulo(b)) => Recorte::Rectangulo(Rect::desde_bordes(
+                            a.x.max(b.x),
+                            a.y.max(b.y),
+                            a.derecha().min(b.derecha()),
+                            a.abajo().min(b.abajo()),
+                        )),
+                        _ => Recorte::Otro,
+                    };
+                }
+                trazado = Recorte::Ninguno;
             }
             b"Tj" | b"TJ" | b"'" | b"\"" => {
                 let desde = operandos.first().map_or(ficha.start, |r| r.start);
                 let operandos = operandos.iter().map(|r| &datos[r.clone()]).collect();
-                f(Orden::Texto { rango: desde..ficha.end, operador: t, operandos }, &estado);
+                f(Orden::Texto { rango: desde..ficha.end, operador: t, operandos }, &mut estado);
+                if estado.modo >= 4 {
+                    estado.recorte = Recorte::Otro;
+                }
             }
             b"ID" => i = fin_imagen(datos, i),
             _ => {}
@@ -194,9 +266,9 @@ mod pruebas {
 
     fn textos(datos: &[u8]) -> Vec<(String, bool, f32)> {
         let mut v = Vec::new();
-        recorrer(datos, Estado { matriz: IDENTIDAD, invisible: false }, |o, e| {
+        recorrer(datos, Estado::inicial(), |o, e| {
             if let Orden::Texto { rango, .. } = o {
-                v.push((String::from_utf8_lossy(&datos[rango]).into_owned(), e.invisible, e.matriz[0]));
+                v.push((String::from_utf8_lossy(&datos[rango]).into_owned(), e.invisible(), e.matriz[0]));
             }
         });
         v
@@ -226,6 +298,6 @@ mod pruebas {
 
     #[test]
     fn cuenta_estados_sin_cerrar() {
-        assert_eq!(recorrer(b"q q Q", Estado { matriz: IDENTIDAD, invisible: false }, |_, _| ()), 1);
+        assert_eq!(recorrer(b"q q Q", Estado::inicial(), |_, _| ()), 1);
     }
 }

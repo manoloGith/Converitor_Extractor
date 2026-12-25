@@ -8,7 +8,11 @@ pub fn agrupar_en_lineas(mut palabras: Vec<Palabra>) -> Vec<Linea> {
         let cabe = |l: &Linea| {
             let comun = l.caja.solape_y(&p.caja);
             // Un superíndice o un signo bajo comparten línea aunque sean pequeños.
-            comun > 0.5 * p.caja.alto.min(l.caja.alto) && p.caja.alto < 2.5 * l.caja.alto
+            // Una letra capital o una marca de agua, en cambio, ocupa varias líneas y no las une.
+            let signo = !p.texto.contains(char::is_alphanumeric);
+            comun > 0.5 * p.caja.alto.min(l.caja.alto)
+                && p.caja.alto < 2.5 * l.caja.alto
+                && l.caja.alto < if signo { 6.0 } else { 2.5 } * p.caja.alto
         };
         match lineas.iter_mut().rev().take(3).find(|l| cabe(l)) {
             Some(l) => {
@@ -56,5 +60,31 @@ pub fn alineacion(lineas: &[Linea], espacio: &Rect) -> Alineacion {
         Alineacion::Derecha
     } else {
         Alineacion::Izquierda
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn una_marca_de_agua_no_junta_renglones() {
+        let palabra = |x, y, alto| Palabra {
+            texto: "a".into(),
+            caja: Rect { x, y, ancho: 40.0, alto },
+            confianza: 1.0,
+            estilo: None,
+            texto_ocr: None,
+        };
+        let lineas = agrupar_en_lineas(vec![
+            palabra(0.0, 0.0, 150.0),
+            palabra(50.0, 60.0, 12.0),
+            palabra(100.0, 61.0, 12.0),
+            palabra(50.0, 74.0, 12.0),
+            palabra(50.0, 88.0, 12.0),
+        ]);
+        let mut palabras: Vec<usize> = lineas.iter().map(|l| l.palabras.len()).collect();
+        palabras.sort();
+        assert_eq!(palabras, [1, 1, 1, 2]);
     }
 }

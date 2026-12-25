@@ -5,11 +5,11 @@
 //! entre ellos; lo que va al lado, columnas o una tabla invisible.
 
 use super::paquete::Sitio;
-use super::parrafo::{Formato, Region, tamano};
+use super::parrafo::{Formato, Region, comienzo, con_capital};
 use super::xml::{hueco, vigesimas};
 use super::{Creador, estilo, tabla};
 use crate::aspecto::{PaginaVista, es_dibujo};
-use ce_modelo::{Bloque, Linea, Rect, TipoBloque};
+use ce_modelo::{Bloque, Rect, TipoBloque};
 
 /// Parte de la maqueta de una página.
 enum Nodo {
@@ -31,6 +31,29 @@ impl Maqueta {
             Rect { x: b.caja.x + lado, y: b.caja.y + alto, ancho: b.caja.ancho - 2.0 * lado, alto: b.caja.alto - 2.0 * alto }
         };
         Self { cajas: bloques.iter().map(encoger).collect() }
+    }
+
+    /// Aparta los bloques que pisan a otros y no caben en ninguna franja.
+    fn sueltos(&self, indices: &[usize]) -> Vec<usize> {
+        let mut sueltos = Vec::new();
+        for franja in self.separar(indices, true) {
+            let columnas = self.separar(&franja, false);
+            if columnas.len() > 1 {
+                for c in columnas {
+                    sueltos.extend(self.sueltos(&c));
+                }
+            } else if franja.len() > 1 {
+                // El que molesta a más superficie se queda fuera y se prueba otra vez.
+                let choque = |i: usize| franja.iter().filter(|&&j| j != i)
+                    .map(|&j| self.cajas[i].solape_x(&self.cajas[j]).min(1.0) * self.cajas[i].solape_y(&self.cajas[j])).sum::<f32>();
+                let peso = |i: usize| choque(i) / self.cajas[i].area().max(1.0);
+                let Some(peor) = franja.iter().copied().max_by(|&a, &b| peso(a).total_cmp(&peso(b))) else { continue };
+                sueltos.push(peor);
+                let resto: Vec<usize> = franja.iter().copied().filter(|&i| i != peor).collect();
+                sueltos.extend(self.sueltos(&resto));
+            }
+        }
+        sueltos
     }
 
     /// Separa donde ningún bloque cruza, por filas o por columnas.
@@ -62,12 +85,18 @@ impl Maqueta {
                 nodos.extend(franja.into_iter().map(Nodo::Bloque));
                 continue;
             }
-            // Dos franjas seguidas con los mismos huecos son las mismas columnas.
-            if let Some(Nodo::Columnas(previas)) = nodos.last_mut() {
-                let juntas: Vec<usize> = previas.iter().chain(&columnas).flatten().copied().collect();
-                let unidas = self.separar(&juntas, false);
-                if unidas.len() == previas.len() && unidas.len() == columnas.len() {
-                    *previas = unidas;
+            // Franjas con los mismos huecos son las mismas columnas, aunque entre ellas
+            // haya algo que solo ocupa una.
+            if let Some(desde) = nodos.iter().rposition(|n| matches!(n, Nodo::Columnas(_))) {
+                let cuantas = |n: &Nodo| if let Nodo::Columnas(c) = n { c.len() } else { 1 };
+                let previas = nodos[desde..].iter().flat_map(|n| match n {
+                    Nodo::Bloque(i) => vec![*i],
+                    Nodo::Columnas(c) => c.concat(),
+                });
+                let unidas = self.separar(&previas.chain(columnas.concat()).collect::<Vec<_>>(), false);
+                if unidas.len() == columnas.len() && unidas.len() == cuantas(&nodos[desde]) {
+                    nodos.truncate(desde);
+                    nodos.push(Nodo::Columnas(unidas));
                     continue;
                 }
             }
@@ -91,9 +120,25 @@ impl Maqueta {
     }
 }
 
-/// Dónde empieza el primer renglón, contando el espacio que Word deja encima.
+/// Dónde empieza un bloque en Word.
 fn arriba(v: &PaginaVista, b: &Bloque) -> f32 {
-    b.lineas.first().filter(|_| b.tabla.is_none() && !es_dibujo(b)).map_or(b.caja.y, |l: &Linea| v.base(l) - 0.96 * tamano(l))
+    if b.tabla.is_some() || es_dibujo(b) {
+        return b.caja.y;
+    }
+    let inicio = match b.tipo {
+        _ if con_capital(&b.lineas).is_some() => comienzo(v, &b.lineas[1..], false),
+        TipoBloque::Lista => b.elementos_lista().first().and_then(|e| comienzo(v, e, false)),
+        tipo => comienzo(v, &b.lineas, tipo == TipoBloque::Titulo),
+    };
+    inicio.unwrap_or(b.caja.y)
+}
+
+/// Las columnas de un artículo, no los datos sueltos de un formulario.
+fn son_columnas_de_texto(v: &PaginaVista, columnas: &[Vec<usize>]) -> bool {
+    columnas.len() <= 4 && columnas.iter().all(|c| {
+        let largas = c.iter().flat_map(|&i| &v.pagina.bloques[i].lineas).filter(|l| l.palabras.len() >= 4).count();
+        largas >= 6
+    })
 }
 
 /// Medidas de la página que comparten todas sus secciones.
@@ -133,8 +178,14 @@ impl Creador<'_> {
         let en_medio = p.alto / 2.0;
         let es_encabezado = |b: &Bloque| b.tipo.es_marginal() && b.caja.y < en_medio && b.caja.abajo() <= techo + 2.0;
         let es_pie = |b: &Bloque| b.tipo.es_marginal() && b.caja.y >= en_medio && b.caja.y >= suelo - 2.0;
-        let (cabeza, resto): (Vec<usize>, Vec<usize>) = todos.into_iter().partition(|&i| es_encabezado(&p.bloques[i]));
-        let (pies, cuerpo): (Vec<usize>, Vec<usize>) = resto.into_iter().partition(|&i| es_pie(&p.bloques[i]));
+        // En un cartel no hay renglones seguidos: cada texto va en su cuadro. También
+        // si hay bloques al lado de otros hasta el borde, porque sin sitio de sobra
+        // cualquier diferencia pasaría texto a otra página.
+        let al_lado = |ids: &[usize]| maqueta.cortar(ids).iter().any(|n| matches!(n, Nodo::Columnas(c) if !son_columnas_de_texto(v, c)));
+        let lleno = |ids: &[usize]| ids.iter().any(|&i| p.bloques[i].caja.abajo() > p.alto - 20.0);
+        let cartel = v.fondo.is_some() || lleno(&todos) && al_lado(&todos);
+        let (cabeza, resto): (Vec<usize>, Vec<usize>) = todos.into_iter().partition(|&i| !cartel && es_encabezado(&p.bloques[i]));
+        let (pies, cuerpo): (Vec<usize>, Vec<usize>) = resto.into_iter().partition(|&i| !cartel && es_pie(&p.bloques[i]));
 
         // Márgenes: los del texto que hay en la página.
         let cajas = cabeza.iter().chain(&pies).chain(&cuerpo).map(|&i| &p.bloques[i].caja);
@@ -145,13 +196,19 @@ impl Creador<'_> {
         let mut hoja = Hoja { region, arriba: 0.0, abajo: 0.0, encabezado: 0.0, pie: 0.0, primera: String::new(), numero: String::new() };
         let mut cursor = 0.0;
         if hay_marginales {
+            let limites_de = |ids: &[usize]| {
+                ids.iter().map(|&i| p.bloques[i].caja).fold((f32::MAX, 0.0f32), |(a, b), c| (a.min(c.y), b.max(c.abajo())))
+            };
             let inicio = |ids: &[usize]| ids.iter().map(|&i| arriba(v, &p.bloques[i])).fold(f32::MAX, f32::min).max(0.0);
-            let (contenido, fin) = self.marginal(v, &maqueta, &cabeza, region, inicio(&cabeza));
-            hoja.encabezado = if cabeza.is_empty() { 0.0 } else { inicio(&cabeza) };
-            cursor = if cabeza.is_empty() { 0.0 } else { fin };
+            // Si están muy cerca del texto, lo empujarían al ocupar algo más.
+            let sueltos = !cabeza.is_empty() && (techo - limites_de(&cabeza).1 < 8.0 || al_lado(&cabeza));
+            let (contenido, fin) = self.marginal(v, &maqueta, &cabeza, region, inicio(&cabeza), sueltos);
+            hoja.encabezado = if cabeza.is_empty() || sueltos { 0.0 } else { inicio(&cabeza) };
+            cursor = if cabeza.is_empty() || sueltos { 0.0 } else { fin };
             hoja.primera += &self.paquete.marginal(contenido, false);
-            let (contenido, fin) = self.marginal(v, &maqueta, &pies, region, inicio(&pies));
-            hoja.pie = if pies.is_empty() { 0.0 } else { (p.alto - fin).max(0.0) };
+            let sueltos = !pies.is_empty() && (limites_de(&pies).0 - suelo < 16.0 || al_lado(&pies));
+            let (contenido, fin) = self.marginal(v, &maqueta, &pies, region, inicio(&pies), sueltos);
+            hoja.pie = if pies.is_empty() || sueltos { 0.0 } else { (p.alto - fin).max(0.0) };
             hoja.primera += &self.paquete.marginal(contenido, true);
             let numero = p.bloques.iter().filter(|b| b.tipo == TipoBloque::NumeroPagina)
                 .flat_map(Bloque::palabras).find_map(|p| p.texto.parse::<u32>().ok());
@@ -183,13 +240,18 @@ impl Creador<'_> {
                 .any(|&j| j != i && a.interseccion(&p.bloques[j].caja) > 0.05 * a.area().min(p.bloques[j].caja.area()))
         };
         let (fijos, seguidos): (Vec<usize>, Vec<usize>) =
-            cuerpo.iter().partition(|&&i| es_dibujo(&p.bloques[i]) && (v.fondo.is_some() || pisa(i)));
+            cuerpo.iter().partition(|&&i| es_dibujo(&p.bloques[i]) && (cartel || pisa(i)));
         for i in fijos {
-            if let Some(recorte) = &v.recortes[i] {
-                let b = &p.bloques[i];
-                self.anclados += &self.paquete.imagen(recorte, &b.caja, &b.texto(), Sitio::Fijo { detras: true });
-            }
+            let dibujo = self.fijo(v, i);
+            self.anclados += &dibujo;
         }
+
+        let en_cuadro = if cartel { seguidos.clone() } else { maqueta.sueltos(&seguidos) };
+        for &i in &en_cuadro {
+            let cuadro = self.cuadro(v, i);
+            self.anclados += &cuadro;
+        }
+        let seguidos: Vec<usize> = seguidos.into_iter().filter(|i| !en_cuadro.contains(i)).collect();
 
         let inicio = seguidos.iter().map(|&i| arriba(v, &p.bloques[i])).fold(f32::MAX, f32::min);
         cursor = if seguidos.is_empty() { cursor } else { inicio.max(cursor) }.max(0.0);
@@ -200,7 +262,7 @@ impl Creador<'_> {
         let mut partes: Vec<(String, String)> = vec![(String::new(), String::new())];
         for nodo in nodos {
             match nodo {
-                Nodo::Columnas(columnas) if self.son_columnas_de_texto(v, &columnas) => {
+                Nodo::Columnas(columnas) if son_columnas_de_texto(v, &columnas) => {
                     let regiones = maqueta.regiones(&columnas, region);
                     let (contenido, fin) = self.columnas(v, &maqueta, &columnas, &regiones, cursor);
                     cursor = fin;
@@ -249,6 +311,34 @@ impl Creador<'_> {
         s
     }
 
+    /// Un bloque que no ocupa sitio entre los demás.
+    fn fijo(&mut self, v: &PaginaVista, i: usize) -> String {
+        let b = &v.pagina.bloques[i];
+        if !es_dibujo(b) {
+            return self.cuadro(v, i);
+        }
+        let Some(recorte) = &v.recortes[i] else { return String::new() };
+        self.paquete.imagen(recorte, &b.caja, &b.texto(), Sitio::Fijo { detras: true })
+    }
+
+    /// Un bloque en un cuadro de texto colocado donde estaba.
+    fn cuadro(&mut self, v: &PaginaVista, i: usize) -> String {
+        let b = &v.pagina.bloques[i];
+        let margen = 4.0 + 0.04 * b.caja.ancho;
+        let y = arriba(v, b).min(b.caja.y);
+        let mut caja = Rect { x: b.caja.x - margen, y, ancho: b.caja.ancho + 2.0 * margen, alto: 0.0 };
+        // Los dibujos fijos de la página no pueden ir dentro del cuadro.
+        let anclados = std::mem::take(&mut self.anclados);
+        let mut cursor = y;
+        let mut contenido = self.bloque(v, i, Region { x: caja.x, ancho: caja.ancho }, &mut cursor);
+        if !contenido.ends_with("</w:p>") {
+            contenido += &hueco(0.0, "");
+        }
+        caja.alto = b.caja.abajo().max(cursor) - y + 6.0;
+        self.anclados = anclados;
+        self.paquete.cuadro(&caja, &contenido)
+    }
+
     fn seccion(&self, v: &PaginaVista, h: &Hoja, primera: bool, columnas: &str) -> String {
         let p = &v.pagina;
         let (referencias, clase, numero) =
@@ -264,9 +354,15 @@ impl Creador<'_> {
     }
 
     /// Contenido de un encabezado o un pie y la altura a la que acaba.
-    fn marginal(&mut self, v: &PaginaVista, m: &Maqueta, ids: &[usize], region: Region, inicio: f32) -> (String, f32) {
+    ///
+    /// Con `sueltos`, cada bloque va fijo en su sitio y no ocupa altura.
+    fn marginal(&mut self, v: &PaginaVista, m: &Maqueta, ids: &[usize], region: Region, inicio: f32, sueltos: bool) -> (String, f32) {
         if ids.is_empty() {
             return (hueco(0.0, ""), 0.0);
+        }
+        if sueltos {
+            let fijos: String = ids.iter().map(|&i| self.fijo(v, i)).collect();
+            return (hueco(0.0, &fijos), 0.0);
         }
         let mut cursor = inicio;
         let nodos = m.cortar(ids);
@@ -275,14 +371,6 @@ impl Creador<'_> {
             xml += &hueco(0.0, "");
         }
         (xml, cursor)
-    }
-
-    /// Las columnas de un artículo, no los datos sueltos de un formulario.
-    fn son_columnas_de_texto(&self, v: &PaginaVista, columnas: &[Vec<usize>]) -> bool {
-        columnas.len() <= 4 && columnas.iter().all(|c| {
-            let largas = c.iter().flat_map(|&i| &v.pagina.bloques[i].lineas).filter(|l| l.palabras.len() >= 4).count();
-            largas >= 6
-        })
     }
 
     fn columnas(&mut self, v: &PaginaVista, m: &Maqueta, columnas: &[Vec<usize>], regiones: &[Region], cursor: f32) -> (String, f32) {
@@ -372,6 +460,11 @@ impl Creador<'_> {
         if b.tipo == TipoBloque::Lista {
             return b.elementos_lista().iter().map(|e| self.renglones(v, e, &formato, region, cursor)).collect();
         }
-        self.renglones(v, &b.lineas, &formato, region, cursor)
+        let Some((capital, resto)) = con_capital(&b.lineas) else {
+            return self.renglones(v, &b.lineas, &formato, region, cursor);
+        };
+        let antes = comienzo(v, &resto, false).map_or(0.0, |y| (y - *cursor).max(0.0));
+        *cursor += antes;
+        hueco(antes, "") + &self.capital(v, capital, &resto, region) + &self.renglones(v, &resto, &formato, region, cursor)
     }
 }
