@@ -12,6 +12,9 @@ pub(crate) struct Ficha {
     pub confianza: f32,
     /// Bloque o celda de la que sale: dos fichas de grupos distintos no forman frase.
     pub grupo: usize,
+    pub en_celda: bool,
+    /// Está impresa en el mismo sitio en la muestra: no forma parte de un dato.
+    pub fija: bool,
 }
 
 /// Todas las palabras de la página. «Fecha:14/03/2026» sale como dos.
@@ -19,17 +22,17 @@ pub(crate) fn fichas(pagina: &Pagina) -> Vec<Ficha> {
     let mut salida = Vec::new();
     let mut grupo = 0;
     for bloque in &pagina.bloques {
-        fichas_de(&bloque.lineas, grupo, &mut salida);
+        fichas_de(&bloque.lineas, grupo, false, &mut salida);
         grupo += 1;
         for celda in bloque.tabla.iter().flat_map(|t| &t.celdas) {
-            fichas_de(&celda.lineas, grupo, &mut salida);
+            fichas_de(&celda.lineas, grupo, true, &mut salida);
             grupo += 1;
         }
     }
     salida
 }
 
-pub(crate) fn fichas_de(lineas: &[Linea], grupo: usize, salida: &mut Vec<Ficha>) {
+pub(crate) fn fichas_de(lineas: &[Linea], grupo: usize, en_celda: bool, salida: &mut Vec<Ficha>) {
     for p in lineas.iter().flat_map(|l| &l.palabras) {
         let total = p.texto.chars().count().max(1) as f32;
         let mut hechas = 0.0;
@@ -37,7 +40,7 @@ pub(crate) fn fichas_de(lineas: &[Linea], grupo: usize, salida: &mut Vec<Ficha>)
             let n = parte.chars().count() as f32;
             let caja = Rect { x: p.caja.x + p.caja.ancho * hechas / total, ancho: p.caja.ancho * n / total, ..p.caja };
             hechas += n;
-            salida.push(Ficha { texto: parte.into(), clave: clave(parte), caja, confianza: p.confianza, grupo });
+            salida.push(Ficha { texto: parte.into(), clave: clave(parte), caja, confianza: p.confianza, grupo, en_celda, fija: false });
         }
     }
 }
@@ -50,6 +53,12 @@ fn partir(texto: &str) -> Vec<&str> {
             return vec![a, b];
         }
     }
+    // «Nº2026/0147»
+    for prefijo in ["Nº", "N°", "nº", "n°"] {
+        if texto.strip_prefix(prefijo).is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit())) {
+            return vec![prefijo, &texto[prefijo.len()..]];
+        }
+    }
     vec![texto]
 }
 
@@ -58,14 +67,15 @@ pub(crate) fn clave(texto: &str) -> String {
     texto
         .chars()
         .flat_map(char::to_lowercase)
-        .filter(|c| c.is_alphanumeric())
+        .filter(|c| c.is_alphanumeric() || *c == '°')
         .map(|c| match c {
             'á' | 'à' => 'a',
             'é' | 'è' => 'e',
             'í' | 'ì' | 'ï' => 'i',
             'ó' | 'ò' => 'o',
             'ú' | 'ù' | 'ü' => 'u',
-            'º' => 'o',
+            // El OCR confunde el signo de grado con la «o» volada.
+            'º' | '°' => 'o',
             'ª' => 'a',
             _ => c,
         })
@@ -147,6 +157,7 @@ mod pruebas {
     #[test]
     fn separa_la_etiqueta_pegada() {
         assert_eq!(partir("NIF:B12345674"), ["NIF:", "B12345674"]);
+        assert_eq!(partir("Nº2026/0147"), ["Nº", "2026/0147"]);
         for entera in ["16:15", "https://a.es", "Total:"] {
             assert_eq!(partir(entera), [entera]);
         }

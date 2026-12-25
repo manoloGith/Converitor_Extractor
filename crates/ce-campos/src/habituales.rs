@@ -23,8 +23,7 @@ impl Hallazgo {
     }
 }
 
-/// Encuentra fechas, NIF, IBAN, teléfonos, correos, importes con decimales y
-/// números de factura o expediente. Los que no se pueden validar no se incluyen.
+/// Encuentra fechas, NIF, IBAN, teléfonos, correos, totales y números de factura o expediente. Los que no se pueden validar no se incluyen.
 pub fn buscar_habituales(doc: &Documento) -> Vec<Hallazgo> {
     use TipoCampo::*;
     let mut salida = Vec::new();
@@ -52,6 +51,12 @@ pub fn buscar_habituales(doc: &Documento) -> Vec<Hallazgo> {
                 };
                 if let Some(caja) = Rect::envolver(fila[i..i + n].iter().map(|f| &f.caja)) {
                     let campo = sugerir(doc, p.numero, caja.ampliar(1.0));
+                    // En una tabla hay muchos importes: solo interesan los que resumen el documento.
+                    let resumen = |c: &str| ["total", "base", "iva", "cuota", "saldo", "neto", "liquido", "pagar"].iter().any(|r| c.contains(r));
+                    if tipo == Importe && !resumen(&clave(&campo.nombre)) {
+                        i += n;
+                        continue;
+                    }
                     let nombre = if campo.etiqueta.is_some() { campo.nombre } else { tipo.nombre().into() };
                     salida.push(Hallazgo { nombre, tipo, texto, valor, pagina: p.numero, caja });
                 }

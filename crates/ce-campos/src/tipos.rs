@@ -205,10 +205,12 @@ fn separadores(t: &str, importe: bool) -> Option<(String, bool)> {
     // El OCR deja a veces un espacio tras el separador: «1.054, 76».
     let t = t.replace(", ", ",").replace(". ", ".").replace(" ,", ",").replace(" .", ".");
     let ultimo = t.rfind(['.', ',']);
+    // «4.291.14»: el OCR ha leído la coma como un punto. Dos cifras no pueden ser miles.
+    let dos_al_final = ultimo.is_some_and(|i| t.len() - i == 3);
     let mut ambiguo = false;
     let decimal = ultimo.filter(|&i| {
         let (antes, signo, despues) = (&t[..i], &t[i..=i], &t[i + 1..]);
-        if antes.contains(signo) {
+        if antes.contains(signo) && !dos_al_final {
             return false;
         }
         if antes.contains(['.', ',', '\'']) || despues.len() != 3 || antes.is_empty() || antes == "0" || antes.len() > 3 {
@@ -247,8 +249,12 @@ fn mes(palabra: &str) -> Option<u32> {
     if c == "setiembre" || c == "set" || c == "sept" {
         return Some(9);
     }
-    let i = MESES.iter().position(|m| c == m[..3]).or_else(|| MESES.iter().position(|m| se_parecen(&c, m)))?;
-    Some(i as u32 + 1)
+    if let Some(i) = MESES.iter().position(|m| c == *m || c == m[..3]) {
+        return Some(i as u32 + 1);
+    }
+    // «julio» y «junio» se distinguen en una letra: solo vale si no hay duda.
+    let mut parecidos = (1..).zip(MESES).filter(|(_, m)| se_parecen(&c, m));
+    parecidos.next().filter(|_| parecidos.next().is_none()).map(|(n, _)| n)
 }
 
 fn fecha(texto: &str) -> Option<Interpretado> {
@@ -446,7 +452,10 @@ fn telefono(texto: &str) -> Option<Interpretado> {
         return dato(format!("+{cifras}"), None);
     }
     // Teléfonos de otros países, sin prefijo.
-    (7..=12).contains(&cifras.len()).then(|| Interpretado { valor: cifras, aviso: Some("no tiene la forma de un teléfono español") })
+    (7..=12).contains(&cifras.len()).then_some(Interpretado {
+        valor: cifras,
+        aviso: Some("no tiene la forma de un teléfono español"),
+    })
 }
 
 fn correo(texto: &str) -> Option<Interpretado> {
@@ -500,6 +509,7 @@ mod pruebas {
             ("1.O54,7S €", "1054.75", false),
             ("a 30 días: 99,90 €", "99.90", true),
             ("18,50 € 222,00 €", "18.50", false),
+            ("4.291.14 €", "4291.14", true),
             ("12.34.56", "", false),
             ("pendiente", "", false),
             ("Sol", "", false),
@@ -511,6 +521,8 @@ mod pruebas {
     fn fechas() {
         comprobar(TipoCampo::Fecha, &[
             ("Fecha de emisión: 14 de marzo de 2026", "2026-03-14", true),
+            ("24 de julio de 2026", "2026-07-24", true),
+            ("24 de jumio de 2026", "", false),
             ("05/11/1998", "1998-11-05", true),
             ("5-1-26", "2026-01-05", true),
             ("2026-03-14", "2026-03-14", true),

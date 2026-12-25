@@ -132,16 +132,35 @@ fn reconoce_el_impreso_y_separa_varios() {
     let otro = documento("carta.pdf", vec![pagina(1, &[(50.0, 50.0, "Estimado señor"), (50.0, 90.0, "Le escribo para confirmar nuestra reunión del martes")])]);
     assert!(elegir(std::slice::from_ref(&p), &otro).is_none());
     let avisos = p.extraer(&otro);
-    assert!(avisos.campos.iter().all(|c| c.estado != Estado::Correcto));
+    assert!(avisos.campos.iter().all(|c| c.estado != Estado::Correcto) && avisos.hay_que_revisar());
 
     let lote = documento("lote.pdf", vec![
         factura(1, "Ana", "01/01/2025", "1,00 €", 300.0),
-        pagina(2, &[(50.0, 50.0, "Condiciones generales de venta")]),
+        pagina(2, &[(50.0, 50.0, "Suministros Peñalara Sociedad Limitada"), (50.0, 70.0, "Calle Alcalá Madrid"),
+            (50.0, 700.0, "Inscrita en el Registro Mercantil con garantía de devolución")]),
         factura(3, "Luis", "02/01/2025", "2,00 €", 300.0),
     ]);
     let r = p.extraer_varios(&lote, &mut |_, _| None);
     assert_eq!(r.iter().map(|r| r.paginas.clone()).collect::<Vec<_>>(), [vec![1, 2], vec![3]]);
     assert_eq!(valores(&r[1]), ["Luis", "2025-01-02", "2.00"]);
+}
+
+#[test]
+fn coge_todos_los_renglones_del_dato() {
+    let hoja = |lineas: &[&str]| {
+        let mut y = 100.0;
+        let mut textos = vec![(50.0, 50.0, "Ayuntamiento de Villanueva"), (50.0, 300.0, "Firma del solicitante y sello del registro")];
+        for l in lineas {
+            textos.push((50.0, y, *l));
+            y += 12.0;
+        }
+        documento("a.pdf", vec![pagina(1, &textos)])
+    };
+    let muestra = hoja(&["Nombre: Ana Gil", "Domicilio: Calle Mayor"]);
+    let campo = sugerir(&muestra, 1, Rect { x: 91.0, y: 99.0, ancho: 38.0, alto: 12.0 });
+    let p = Plantilla::crear("Alta", &muestra, vec![campo]);
+    let otra = hoja(&["Nombre: Construcciones Hermanos Muñoz e", "Hijos, S.L.", "Domicilio: Calle Mayor"]);
+    assert_eq!(p.extraer(&otra).campos[0].valor, "Construcciones Hermanos Muñoz e\nHijos, S.L.");
 }
 
 #[test]

@@ -1,9 +1,9 @@
 //! Campos marcados sobre un documento y plantillas para reutilizarlos.
 
 use crate::TipoCampo;
-use crate::alinear::{Ancla, ajustar, elegir_anclas};
+use crate::alinear::{Ancla, ajustar, claves, elegir_anclas};
 use crate::extraer::{dentro, tabla_en};
-use crate::texto::{Ficha, fichas, mismo_renglon, renglones};
+use crate::texto::{Ficha, buscar_frase, fichas, mismo_renglon, renglones};
 use ce_modelo::{Documento, Pagina, Rect};
 use serde::{Deserialize, Serialize};
 use std::{io, path::Path};
@@ -29,6 +29,10 @@ pub struct Campo {
     /// documento se sigue leyendo aunque el dato sea más largo que el recuadro.
     #[serde(default)]
     pub completo: bool,
+    /// Primera palabra del renglón que sigue al dato en la muestra. Marca dónde
+    /// termina un dato que en otro documento ocupa más renglones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hasta: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -60,7 +64,7 @@ pub struct PaginaModelo {
 
 impl Campo {
     pub fn nuevo(nombre: impl Into<String>, tipo: TipoCampo, pagina: u32, zona: Rect) -> Self {
-        Self { nombre: nombre.into(), tipo, pagina, zona, obligatorio: false, etiqueta: None, completo: false }
+        Self { nombre: nombre.into(), tipo, pagina, zona, obligatorio: false, etiqueta: None, completo: false, hasta: None }
     }
 
     /// Busca la etiqueta y comprueba si el recuadro corta el texto.
@@ -72,6 +76,9 @@ impl Campo {
             let cogidas: Vec<&Ficha> = fichas.iter().filter(|f| dentro(&f.caja, &self.zona)).collect();
             !cogidas.is_empty() && cogidas.iter().all(|f| siguiente(fichas, f, &self.zona).is_none())
         };
+        let cogidas = renglones(fichas.iter().filter(|f| dentro(&f.caja, &self.zona)));
+        let debajo = cogidas.last().and_then(|u| renglon_debajo(fichas, u));
+        self.hasta = debajo.map(|r| r[0].clave.clone()).filter(|c| !c.is_empty());
     }
 }
 
@@ -81,7 +88,23 @@ pub(crate) fn siguiente<'a>(fichas: &'a [Ficha], f: &Ficha, zona: &Rect) -> Opti
         .iter()
         .filter(|g| g.grupo == f.grupo && g.caja.x > f.caja.x && mismo_renglon(&g.caja, &f.caja))
         .min_by(|a, b| a.caja.x.total_cmp(&b.caja.x))
-        .filter(|g| !dentro(&g.caja, zona) && g.caja.x - f.caja.derecha() < 0.7 * f.caja.alto)
+        .filter(|g| !g.fija && !dentro(&g.caja, zona) && g.caja.x - f.caja.derecha() < 0.7 * f.caja.alto)
+}
+
+/// Renglón siguiente del mismo párrafo o celda.
+pub(crate) fn renglon_debajo<'a>(fichas: &'a [Ficha], renglon: &[&Ficha]) -> Option<Vec<&'a Ficha>> {
+    let u = *renglon.last()?;
+    // El OCR puede dar cada renglón como un párrafo: valen si empiezan a la misma altura.
+    let inicio = |grupo: usize| fichas.iter().filter(|f| f.grupo == grupo).map(|f| f.caja.x).fold(f32::MAX, f32::min);
+    let borde = inicio(u.grupo);
+    let mismo = |f: &Ficha| {
+        f.grupo == u.grupo || (!f.en_celda && !u.en_celda && (inicio(f.grupo) - borde).abs() < 0.6 * u.caja.alto)
+    };
+    let debajo = fichas.iter().filter(|f| {
+        let hueco = f.caja.y - u.caja.abajo();
+        hueco > -0.5 * u.caja.alto && hueco < u.caja.alto && !mismo_renglon(&f.caja, &u.caja) && mismo(f)
+    });
+    renglones(debajo).into_iter().next()
 }
 
 /// Busca el texto fijo que nombra el dato: dentro del recuadro, a su izquierda o encima.
@@ -102,13 +125,26 @@ fn buscar_etiqueta(fichas: &[Ficha], zona: &Rect) -> Option<Etiqueta> {
         }
     }
 
-    // La primera fila del recuadro es la que lleva la etiqueta al lado.
     let guia = filas.first().map_or(*zona, |f| f[0].caja);
-    let mut izquierda: Vec<&Ficha> = fichas
-        .iter()
-        .filter(|f| !dentro(&f.caja, zona) && f.caja.centro().0 < zona.x.max(guia.x) && mismo_renglon(&f.caja, &guia))
-        .collect();
-    izquierda.sort_by(|a, b| b.caja.x.total_cmp(&a.caja.x));
+    // La etiqueta suele ir con el primer renglón, pero en una tabla queda centrada
+    // junto a un dato de varios.
+    let bloque = Rect::envolver(filas.iter().flatten().map(|f| &f.caja)).unwrap_or(*zona);
+    let a_la_izquierda = |guia: &Rect| {
+        let mut v: Vec<&Ficha> = fichas
+            .iter()
+            .filter(|f| !dentro(&f.caja, zona) && f.caja.centro().0 < zona.x.max(guia.x) && mismo_renglon(&f.caja, guia))
+            .collect();
+        v.sort_by(|a, b| b.caja.x.total_cmp(&a.caja.x));
+        // Solo el renglón de la palabra más cercana.
+        if let Some(&primera) = v.first() {
+            v.retain(|f| mismo_renglon(&f.caja, &primera.caja));
+        }
+        v
+    };
+    let mut izquierda = a_la_izquierda(&guia);
+    if izquierda.is_empty() {
+        izquierda = a_la_izquierda(&bloque);
+    }
     let hueco = izquierda.first().map_or(f32::MAX, |f| zona.x - f.caja.derecha());
     let frase = |v: Vec<&Ficha>| -> Vec<Ficha> {
         let mut salida: Vec<Ficha> = Vec::new();
@@ -134,7 +170,8 @@ fn buscar_etiqueta(fichas: &[Ficha], zona: &Rect) -> Option<Etiqueta> {
             f.caja.solape_x(zona) > 0.0
                 && !dentro(&f.caja, zona)
                 && distancia > -0.5 * f.caja.alto
-                && distancia < 1.5 * f.caja.alto
+                && distancia < 1.5 * f.caja.alto.min(guia.alto)
+                && f.caja.alto < 2.5 * guia.alto
                 && !mismo_renglon(&f.caja, &guia)
         })
         .collect();
@@ -225,6 +262,7 @@ impl Plantilla {
     /// nada si el documento no se parece; devuelve si ha cambiado algo.
     pub fn afinar(&mut self, doc: &Documento) -> bool {
         let mut cambia = false;
+        let campos = &mut self.campos;
         for m in &mut self.paginas {
             let mejor = doc
                 .paginas
@@ -232,6 +270,16 @@ impl Plantilla {
                 .filter_map(|p| ajustar(&m.anclas, &fichas(p), p.alto))
                 .max_by(|a, b| a.parecido.total_cmp(&b.parecido));
             let Some(a) = mejor.filter(|a| a.parecido >= 0.3) else { continue };
+            // Un texto de al lado que cambia de un documento a otro no era una etiqueta.
+            let todas: Vec<Vec<Ficha>> = doc.paginas.iter().map(fichas).collect();
+            for c in campos.iter_mut().filter(|c| c.pagina == m.numero) {
+                let frase = c.etiqueta.as_ref().map(|e| claves(&e.texto));
+                let falta = |f: &Vec<String>| todas.iter().all(|t| buscar_frase(&renglones(t), f).is_empty());
+                if frase.is_some_and(|f| falta(&f)) {
+                    c.etiqueta = None;
+                    cambia = true;
+                }
+            }
             let halladas = a.halladas.iter().filter(|h| **h).count();
             if halladas >= 10 && halladas < m.anclas.len() {
                 let mut h = a.halladas.iter();

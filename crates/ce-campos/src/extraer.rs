@@ -1,8 +1,8 @@
 //! Aplica una plantilla a un documento y lee cada campo.
 
 use crate::alinear::{Ajuste, Movimiento, ajustar, claves};
-use crate::plantilla::{PARECIDO_MINIMO, siguiente};
-use crate::texto::{Ficha, buscar_frase, fichas, fichas_de, renglones, unir};
+use crate::plantilla::{PARECIDO_MINIMO, renglon_debajo, siguiente};
+use crate::texto::{Ficha, buscar_frase, fichas, fichas_de, mismo_renglon, renglones, se_parecen, unir};
 use crate::{Campo, Plantilla, TipoCampo};
 use ce_modelo::{Bloque, Documento, Linea, OrigenTexto, Pagina, Rect};
 use serde::{Deserialize, Serialize};
@@ -58,7 +58,15 @@ impl Registro {
 
     /// Indica si algún campo necesita que alguien lo mire.
     pub fn hay_que_revisar(&self) -> bool {
-        self.campos.iter().any(|c| c.estado == Estado::Dudoso || c.motivo.is_some())
+        !self.avisos().is_empty()
+    }
+
+    /// Lo que hay que mirar, con el nombre del campo y el motivo.
+    pub fn avisos(&self) -> Vec<String> {
+        if !self.campos.is_empty() && self.campos.iter().all(|c| c.estado == Estado::NoEncontrado) {
+            return vec!["no se ha encontrado ningún dato".into()];
+        }
+        self.campos.iter().filter_map(|c| c.motivo.as_ref().map(|m| format!("{}: {m}", c.nombre))).collect()
     }
 }
 
@@ -73,6 +81,11 @@ pub(crate) fn dentro(caja: &Rect, zona: &Rect) -> bool {
     caja.solape_x(zona) >= 0.5 * caja.ancho && caja.solape_y(zona) >= 0.5 * caja.alto && zona.interseccion(caja) > 0.0
 }
 
+/// Palabra que el borde del recuadro parte.
+fn cortada(caja: &Rect, zona: &Rect) -> bool {
+    !dentro(caja, zona) && caja.solape_x(zona) >= 0.2 * caja.ancho && caja.solape_y(zona) >= 0.5 * caja.alto
+}
+
 /// Tabla que ocupa el recuadro.
 pub(crate) fn tabla_en<'a>(pagina: &'a Pagina, zona: &Rect) -> Option<&'a Bloque> {
     pagina
@@ -80,7 +93,8 @@ pub(crate) fn tabla_en<'a>(pagina: &'a Pagina, zona: &Rect) -> Option<&'a Bloque
         .iter()
         .filter(|b| b.tabla.is_some())
         .map(|b| (b.caja.interseccion(zona), b))
-        .filter(|(area, _)| *area > 0.5 * zona.area())
+        // Una tabla con menos filas que la de la muestra ocupa solo parte del recuadro.
+        .filter(|(area, b)| *area > 0.5 * zona.area().min(b.caja.area()))
         .max_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, b)| b)
 }
@@ -114,9 +128,30 @@ pub(crate) fn leer_en(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Valor
     let mut cogidas: Vec<&Ficha> = fichas.iter().filter(|f| dentro(&f.caja, &campo.zona)).collect();
     quitar(&mut cogidas);
     if cogidas.is_empty() {
+        // Mejor una palabra cortada por el borde, avisando, que nada.
+        let cortadas: Vec<&Ficha> = fichas.iter().filter(|f| cortada(&f.caja, &campo.zona)).collect();
+        if !cortadas.is_empty() {
+            let mut valor = interpretar(campo, pagina.numero, &cortadas);
+            valor.estado = Estado::Dudoso;
+            valor.motivo.get_or_insert_with(|| "el recuadro corta el texto".into());
+            return valor;
+        }
         return vacio(campo, pagina.numero, campo.zona, "no hay texto en el recuadro");
     }
     let mut valor = interpretar(campo, pagina.numero, &cogidas);
+    // Con dos importes en el recuadro, el bueno es el que está a la altura de la etiqueta.
+    if valor.estado == Estado::Dudoso
+        && !valor.valor.is_empty()
+        && let Some(e) = campo.etiqueta.as_ref().filter(|e| !e.dentro)
+    {
+        let a_la_altura: Vec<&Ficha> = cogidas.iter().copied().filter(|f| mismo_renglon(&f.caja, &e.caja)).collect();
+        if !a_la_altura.is_empty() && a_la_altura.len() < cogidas.len() {
+            let otra = interpretar(campo, pagina.numero, &a_la_altura);
+            if otra.estado == Estado::Correcto {
+                valor = otra;
+            }
+        }
+    }
 
     // El dato puede ser más largo que el de la muestra.
     if campo.completo {
@@ -132,6 +167,10 @@ pub(crate) fn leer_en(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Valor
                 ultima = s;
             }
         }
+        if campo.tipo == TipoCampo::Texto {
+            let mas = renglones_de_mas(fichas, &largas, campo.hasta.as_deref());
+            largas.extend(mas);
+        }
         if largas.len() > cogidas.len() {
             let otra = interpretar(campo, pagina.numero, &largas);
             if campo.tipo == TipoCampo::Texto || mejor(&otra, &valor) {
@@ -140,6 +179,36 @@ pub(crate) fn leer_en(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Valor
         }
     }
     valor
+}
+
+/// Renglones que continúan un dato que en la muestra cabía en menos.
+///
+/// `hasta` es la palabra que iba debajo en la muestra: el dato llega hasta ella.
+fn renglones_de_mas<'a>(fichas: &'a [Ficha], cogidas: &[&'a Ficha], hasta: Option<&str>) -> Vec<&'a Ficha> {
+    let mut salida: Vec<&Ficha> = Vec::new();
+    let Some(mut ultimo) = renglones(cogidas.iter().copied()).pop() else { return salida };
+    let derecha = fichas.iter().filter(|f| f.grupo == ultimo[0].grupo).map(|f| f.caja.derecha()).fold(f32::MIN, f32::max);
+    for _ in 0..4 {
+        let Some(r) = renglon_debajo(fichas, &ultimo) else {
+            return if hasta.is_none() { salida } else { Vec::new() };
+        };
+        match hasta {
+            _ if r[0].fija => return salida,
+            Some(h) if se_parecen(&r[0].clave, h) => return salida,
+            Some(_) => {}
+            // Sin esa referencia, solo si la primera palabra no cabía en el renglón de arriba.
+            None => {
+                let fin = ultimo[ultimo.len() - 1].caja;
+                let otro_parrafo = r[0].grupo != ultimo[0].grupo;
+                if otro_parrafo || r.iter().any(|f| f.texto.ends_with(':')) || fin.derecha() + r[0].caja.ancho + fin.alto < derecha {
+                    return salida;
+                }
+            }
+        }
+        salida.extend(&r);
+        ultimo = r;
+    }
+    Vec::new()
 }
 
 fn interpretar(campo: &Campo, pagina: u32, cogidas: &[&Ficha]) -> Valor {
@@ -287,8 +356,20 @@ impl Plantilla {
         let Some((primera, otras)) = self.paginas.split_first() else {
             return vec![self.extraer_con(doc, releer)];
         };
+        let etiquetas: Vec<Vec<String>> = self
+            .campos
+            .iter()
+            .filter(|c| c.pagina == primera.numero)
+            .filter_map(|c| c.etiqueta.as_ref().map(|e| claves(&e.texto)))
+            .collect();
         let empieza = |p: &Pagina| {
             let fichas = fichas(p);
+            // La continuación de un documento largo repite el pie, pero no los datos.
+            let filas = renglones(&fichas);
+            let presentes = etiquetas.iter().filter(|e| !buscar_frase(&filas, e).is_empty()).count();
+            if presentes * 2 < etiquetas.len() {
+                return false;
+            }
             let nota = |m: &crate::PaginaModelo| ajustar(&m.anclas, &fichas, p.alto).map_or(0.0, |a| a.parecido);
             let n = nota(primera);
             n >= PARECIDO_MINIMO && otras.iter().all(|o| nota(o) < n)
@@ -327,12 +408,17 @@ impl Plantilla {
                 }
             }
             let pareja = match mejor {
-                Some((j, a)) => Pareja {
-                    pagina: paginas[j],
-                    fichas: todas[j].clone(),
-                    movimiento: a.movimiento,
-                    parecido: a.parecido,
-                },
+                Some((j, a)) => {
+                    let mut fichas = todas[j].clone();
+                    for ancla in &m.anclas {
+                        let sitio = a.movimiento.punto((ancla.x, ancla.y));
+                        let en_su_sitio = |f: &&mut Ficha| f.caja.ampliar(2.0).contiene(sitio) && se_parecen(&f.clave, &ancla.texto);
+                        if let Some(f) = fichas.iter_mut().find(en_su_sitio) {
+                            f.fija = true;
+                        }
+                    }
+                    Pareja { pagina: paginas[j], fichas, movimiento: a.movimiento, parecido: a.parecido }
+                }
                 None => {
                     let Some(p) = paginas.get(i) else { continue };
                     let movimiento = Movimiento::escala(p.ancho / m.ancho, p.alto / m.alto);
@@ -380,7 +466,11 @@ impl Plantilla {
 
 fn releer_campo(s: &Situado, releer: &mut Relector) -> Option<Valor> {
     let pagina = s.pareja.pagina;
-    let z = s.campo.zona;
+    // Un recorte que parta una cifra daría otra que parece buena.
+    let partidas = s.pareja.fichas.iter().filter(|f| cortada(&f.caja, &s.campo.zona));
+    let z = partidas.fold(s.campo.zona, |z, f| {
+        Rect::desde_bordes(z.x.min(f.caja.x), z.y, z.derecha().max(f.caja.derecha()), z.abajo())
+    });
     // Un margen alrededor evita cortar letras; la etiqueta de dentro sigue ahí.
     let m = (0.25 * z.alto).clamp(3.0, 12.0);
     let borde = Rect::desde_bordes(
@@ -394,7 +484,7 @@ fn releer_campo(s: &Situado, releer: &mut Relector) -> Option<Valor> {
     }
     let lineas = releer(pagina, borde)?;
     let mut fichas = Vec::new();
-    fichas_de(&lineas, 0, &mut fichas);
+    fichas_de(&lineas, 0, false, &mut fichas);
     // El recorte no permite saber si la frase sigue ni reconocer una tabla.
     let campo = Campo { completo: false, ..s.campo.clone() };
     let sin_tablas = Pagina { bloques: Vec::new(), ..pagina.clone() };
@@ -428,9 +518,10 @@ fn situar<'p, 'a>(campo: &Campo, parejas: &'p [(u32, Pareja<'a>)]) -> Option<Sit
     let prevista = propia.movimiento.rect(&etiqueta.caja);
     let desvio = |r: &Rect| (r.x - prevista.x, r.centro().1 - prevista.centro().1);
     let halladas = buscar_frase(&renglones(&propia.fichas), &frase);
+    let perdida = halladas.is_empty().then_some("no se encuentra al lado el mismo texto que en la muestra");
 
     // En su sitio, con un pequeño desajuste.
-    let alto = prevista.alto.max(6.0);
+    let alto = prevista.alto.clamp(6.0, 30.0);
     let cerca = halladas.iter().map(|r| (desvio(r), *r)).filter(|((dx, dy), _)| dx.abs() < 2.5 * alto && dy.abs() < 1.5 * alto);
     if let Some(((dx, dy), r)) = cerca.min_by(|a, b| a.0.0.hypot(a.0.1).total_cmp(&b.0.0.hypot(b.0.1))) {
         // La etiqueta empieza un poco antes o después según cómo la lea el OCR.
@@ -438,8 +529,15 @@ fn situar<'p, 'a>(campo: &Campo, parejas: &'p [(u32, Pareja<'a>)]) -> Option<Sit
         return en(propia, dx, dy, Some(r), None);
     }
     // Más arriba o más abajo en la misma columna: la tabla de encima ha crecido.
-    let columna = halladas.iter().map(|r| (desvio(r), *r)).filter(|((dx, _), _)| dx.abs() < 0.03 * propia.pagina.ancho);
-    if let Some(((dx, dy), r)) = columna.min_by(|a, b| a.0.1.abs().total_cmp(&b.0.1.abs())) {
+    // Si la misma etiqueta sale varias veces, no se sabe cuál es.
+    let mut columna = halladas.iter().map(|r| (desvio(r), *r)).filter(|((dx, _), _)| dx.abs() < 0.08 * propia.pagina.ancho);
+    if let (Some(((dx, dy), r)), None) = (columna.next(), columna.next()) {
+        // Las columnas de la tabla pueden ser más anchas sin que el dato se mueva a los lados.
+        let texto_en = |dx: f32| {
+            let z = Rect { x: zona.x + dx, y: zona.y + dy, ..zona };
+            propia.fichas.iter().filter(|f| mismo_renglon(&f.caja, &r)).map(|f| f.caja.interseccion(&z)).sum::<f32>()
+        };
+        let dx = if texto_en(0.0) > texto_en(dx) { 0.0 } else { dx };
         return en(propia, dx, dy, Some(r), sin_encajar);
     }
     // En otro lugar, si no hay duda de que es esa.
@@ -454,5 +552,5 @@ fn situar<'p, 'a>(campo: &Campo, parejas: &'p [(u32, Pareja<'a>)]) -> Option<Sit
             return en(pareja, dx, dy, Some(r), Some("el dato está en otro lugar de la página"));
         }
     }
-    en(propia, 0.0, 0.0, None, sin_encajar)
+    en(propia, 0.0, 0.0, None, sin_encajar.or(perdida))
 }

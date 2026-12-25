@@ -345,6 +345,7 @@ name = "ce-campos"
 version = "0.1.0"
 dependencies = [
  "ce-modelo",
+ "ce-nucleo",
  "rust_xlsxwriter",
  "serde",
  "serde_json",
@@ -355,10 +356,12 @@ name = "ce-cli"
 version = "0.1.0"
 dependencies = [
  "ce-aprendizaje",
+ "ce-campos",
  "ce-modelo",
  "ce-nucleo",
  "clap",
  "flate2",
+ "serde_json",
  "sha2",
  "tar",
  "ureq",

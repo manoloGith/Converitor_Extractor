@@ -38,8 +38,7 @@ fn columnas(registros: &[Registro]) -> Vec<&str> {
 }
 
 fn a_revisar(r: &Registro) -> String {
-    let avisos = r.campos.iter().filter_map(|c| c.motivo.as_ref().map(|m| format!("{}: {m}", c.nombre)));
-    avisos.collect::<Vec<_>>().join("; ")
+    r.avisos().join("; ")
 }
 
 fn paginas(r: &Registro) -> String {
