@@ -1,0 +1,196 @@
+use super::*;
+use ce_modelo::{Bloque, Documento, Enderezado, Linea, OrigenTexto, Pagina, Palabra, Rect, TipoBloque, VERSION_FORMATO};
+
+/// Página escrita con renglones en (x, y); cada letra mide 5 × 10 puntos.
+fn pagina(numero: u32, textos: &[(f32, f32, &str)]) -> Pagina {
+    let bloque = |(i, &(x, y, texto)): (usize, &(f32, f32, &str))| {
+        let mut izquierda = x;
+        let palabras: Vec<Palabra> = texto
+            .split(' ')
+            .map(|t| {
+                let ancho = 5.0 * t.chars().count() as f32;
+                let caja = Rect { x: izquierda, y, ancho, alto: 10.0 };
+                izquierda += ancho + 3.0;
+                Palabra { texto: t.into(), caja, confianza: 1.0, estilo: None, texto_ocr: None }
+            })
+            .collect();
+        let caja = Rect::envolver(palabras.iter().map(|p| &p.caja)).unwrap();
+        Bloque {
+            id: format!("p{numero}-b{i}"),
+            tipo: TipoBloque::Parrafo,
+            tipo_detectado: None,
+            caja,
+            confianza: 1.0,
+            nivel: None,
+            alineacion: Default::default(),
+            lineas: vec![Linea { caja, palabras }],
+            tabla: None,
+            archivo_imagen: None,
+        }
+    };
+    Pagina {
+        numero,
+        ancho: 595.0,
+        alto: 842.0,
+        origen: OrigenTexto::Ocr,
+        enderezado: Enderezado::default(),
+        columnas: 1,
+        bloques: textos.iter().enumerate().map(bloque).collect(),
+        error: None,
+    }
+}
+
+fn documento(archivo: &str, paginas: Vec<Pagina>) -> Documento {
+    Documento { version_formato: VERSION_FORMATO, archivo: archivo.into(), idioma: "es".into(), paginas }
+}
+
+fn factura(numero: u32, cliente: &str, fecha: &str, total: &str, y_total: f32) -> Pagina {
+    pagina(numero, &[
+        (50.0, 50.0, "Suministros Peñalara Sociedad Limitada"),
+        (50.0, 70.0, "Calle Alcalá Madrid"),
+        (300.0, 70.0, "Factura"),
+        (50.0, 120.0, &format!("Cliente: {cliente}")),
+        (300.0, 120.0, &format!("Fecha: {fecha}")),
+        (50.0, 200.0, "Descripción"),
+        (300.0, 200.0, "Cantidad"),
+        (400.0, 200.0, "Importe"),
+        (300.0, y_total, "Total factura"),
+        (400.0, y_total, total),
+        (50.0, 700.0, "Inscrita en el Registro Mercantil con garantía de devolución"),
+    ])
+}
+
+fn muestra() -> (Documento, Plantilla) {
+    let doc = documento("muestra.pdf", vec![factura(1, "Ana Pérez", "14/03/2026", "1.054,76 €", 300.0)]);
+    let zonas = [Rect { x: 92.0, y: 118.0, ancho: 50.0, alto: 14.0 }, Rect { x: 333.0, y: 118.0, ancho: 60.0, alto: 14.0 },
+        Rect { x: 398.0, y: 298.0, ancho: 60.0, alto: 14.0 }];
+    let campos = zonas.into_iter().map(|z| sugerir(&doc, 1, z)).collect();
+    let plantilla = Plantilla::crear("Facturas", &doc, campos);
+    (doc, plantilla)
+}
+
+/// Gira, escala y desplaza todas las palabras, como hace un escáner.
+fn mover(p: &mut Pagina, escala: f32, grados: f32, dx: f32, dy: f32) {
+    let (s, c) = grados.to_radians().sin_cos();
+    let caja = |r: &Rect| {
+        let (x, y) = r.centro();
+        let (x, y) = (escala * (x * c - y * s) + dx, escala * (x * s + y * c) + dy);
+        let (ancho, alto) = (r.ancho * escala, r.alto * escala);
+        Rect { x: x - ancho / 2.0, y: y - alto / 2.0, ancho, alto }
+    };
+    for b in &mut p.bloques {
+        b.caja = caja(&b.caja);
+        for l in &mut b.lineas {
+            l.caja = caja(&l.caja);
+            l.palabras.iter_mut().for_each(|p| p.caja = caja(&p.caja));
+        }
+    }
+}
+
+fn valores(r: &Registro) -> Vec<&str> {
+    r.campos.iter().map(|c| c.valor.as_str()).collect()
+}
+
+#[test]
+fn sugiere_nombre_y_tipo() {
+    let (_, p) = muestra();
+    let vistos: Vec<_> = p.campos.iter().map(|c| (c.nombre.as_str(), c.tipo)).collect();
+    assert_eq!(vistos, [("Cliente", TipoCampo::Texto), ("Fecha", TipoCampo::Fecha), ("Total factura", TipoCampo::Importe)]);
+}
+
+#[test]
+fn recoloca_las_zonas_en_otro_escaneado() {
+    let (_, p) = muestra();
+    for (escala, grados, dx, dy) in [(1.0, 0.0, 0.0, 0.0), (1.0, 0.0, 25.0, -30.0), (0.9, 1.0, 40.0, 10.0), (1.4, -1.5, 0.0, 20.0)] {
+        let mut pagina = factura(1, "Luis Gil", "02/01/2025", "99,90 €", 300.0);
+        mover(&mut pagina, escala, grados, dx, dy);
+        let r = p.extraer(&documento("otra.pdf", vec![pagina]));
+        assert_eq!(valores(&r), ["Luis Gil", "2025-01-02", "99.90"], "{escala} {grados} {dx} {dy}");
+        assert!(!r.hay_que_revisar() && r.ajuste > 0.8, "{r:?}");
+    }
+}
+
+#[test]
+fn sigue_a_la_etiqueta_y_coge_datos_mas_largos() {
+    let (_, p) = muestra();
+    let otra = documento("otra.pdf", vec![factura(1, "María del Carmen Ordóñez", "02/01/2025", "12.054,76 €", 480.0)]);
+    assert_eq!(valores(&p.extraer(&otra)), ["María del Carmen Ordóñez", "2025-01-02", "12054.76"]);
+    // Al abrir la plantilla sobre otro documento, los recuadros aparecen ya movidos.
+    assert!((p.campos_en(&otra)[2].zona.y - 478.0).abs() < 2.0);
+}
+
+#[test]
+fn separa_la_etiqueta_metida_en_el_recuadro() {
+    let (doc, _) = muestra();
+    let campo = sugerir(&doc, 1, Rect { x: 48.0, y: 118.0, ancho: 100.0, alto: 14.0 });
+    assert_eq!((campo.nombre.as_str(), leer(&doc, &campo).valor.as_str()), ("Cliente", "Ana Pérez"));
+}
+
+#[test]
+fn reconoce_el_impreso_y_separa_varios() {
+    let (_, p) = muestra();
+    let otro = documento("carta.pdf", vec![pagina(1, &[(50.0, 50.0, "Estimado señor"), (50.0, 90.0, "Le escribo para confirmar nuestra reunión del martes")])]);
+    assert!(elegir(std::slice::from_ref(&p), &otro).is_none());
+    let avisos = p.extraer(&otro);
+    assert!(avisos.campos.iter().all(|c| c.estado != Estado::Correcto));
+
+    let lote = documento("lote.pdf", vec![
+        factura(1, "Ana", "01/01/2025", "1,00 €", 300.0),
+        pagina(2, &[(50.0, 50.0, "Condiciones generales de venta")]),
+        factura(3, "Luis", "02/01/2025", "2,00 €", 300.0),
+    ]);
+    let r = p.extraer_varios(&lote, &mut |_, _| None);
+    assert_eq!(r.iter().map(|r| r.paginas.clone()).collect::<Vec<_>>(), [vec![1, 2], vec![3]]);
+    assert_eq!(valores(&r[1]), ["Luis", "2025-01-02", "2.00"]);
+}
+
+#[test]
+fn vuelve_a_leer_solo_lo_dudoso() {
+    let (_, p) = muestra();
+    let doc = documento("mala.pdf", vec![factura(1, "Ana", "l4/#3/2O2", "1,00 €", 300.0)]);
+    let mut zonas = Vec::new();
+    let r = p.extraer_con(&doc, &mut |_, zona| {
+        zonas.push(zona);
+        let mut l = pagina(1, &[(333.0, 120.0, "14/03/2026")]).bloques.remove(0).lineas;
+        l[0].palabras[0].confianza = 0.95;
+        Some(l)
+    });
+    assert_eq!(zonas.len(), 1);
+    assert_eq!((r.campos[1].valor.as_str(), r.campos[1].estado), ("2026-03-14", Estado::Correcto));
+}
+
+#[test]
+fn afinar_quita_los_datos_de_la_muestra() {
+    let (_, mut p) = muestra();
+    p.paginas[0].anclas.push(Ancla { texto: "zaragoza".into(), x: 500.0, y: 500.0 });
+    assert!(p.afinar(&documento("otra.pdf", vec![factura(1, "Luis Gil", "02/01/2025", "99,90 €", 300.0)])));
+    assert!(p.paginas[0].anclas.iter().all(|a| a.texto != "zaragoza"));
+}
+
+#[test]
+fn guarda_la_plantilla_y_los_datos() {
+    let (doc, p) = muestra();
+    assert_eq!(Plantilla::desde_json(&p.a_json()).unwrap(), p);
+    assert!(Plantilla::desde_json(&p.a_json().replace("\"version_plantilla\": 1", "\"version_plantilla\": 9")).is_err());
+
+    let mut r = p.extraer(&doc);
+    r.campos[0].valor = "=1+1; \"x\"".into();
+    let csv = a_csv(&[r.clone()]);
+    assert_eq!(csv, "\u{feff}Archivo;Páginas;Cliente;Fecha;Total factura;Revisar\r\nmuestra.pdf;1;\"'=1+1; \"\"x\"\"\";14/03/2026;1054,76;\r\n");
+    #[cfg(feature = "excel")]
+    assert!(a_xlsx(&[r]).unwrap().starts_with(b"PK"));
+}
+
+#[test]
+fn encuentra_datos_habituales() {
+    let doc = documento("f.pdf", vec![pagina(1, &[
+        (50.0, 50.0, "FACTURA Nº 2026/0147"),
+        (50.0, 80.0, "NIF: B12345674"),
+        (50.0, 100.0, "Fecha de emisión: 14 de marzo de 2026"),
+        (50.0, 120.0, "Total: 1.054,76 €"),
+        (50.0, 140.0, "Referencia B12345675"),
+    ])]);
+    let h: Vec<_> = buscar_habituales(&doc).into_iter().map(|h| (h.nombre, h.valor)).collect();
+    let esperado = [("FACTURA Nº", "2026/0147"), ("NIF", "B12345674"), ("Fecha de emisión", "2026-03-14"), ("Total", "1054.76")];
+    assert_eq!(h, esperado.map(|(a, b)| (a.to_string(), b.to_string())));
+}
