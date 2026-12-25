@@ -22,6 +22,7 @@ use ce_modelo::{Documento, Enderezado, OrigenTexto, Pagina, Palabra, Rect, TipoB
 use ce_ocr::{ErrorOcr, MotorOcr, MotorPaddle};
 use ce_pdf::{ErrorPdf, LectorPdf, PaginaPdf, texto_fiable};
 use image::{RgbImage, imageops};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
@@ -39,6 +40,8 @@ pub enum ErrorNucleo {
     Archivo(#[from] std::io::Error),
     #[error("imagen: {0}")]
     Imagen(#[from] image::ImageError),
+    #[error("fallo interno al analizar la página")]
+    Interno,
     #[error("análisis cancelado")]
     Cancelado,
 }
@@ -201,7 +204,11 @@ impl Nucleo {
             let resultado = pdf
                 .leer_pagina(numero, PPP, LADO_MAXIMO)
                 .map_err(ErrorNucleo::from)
-                .and_then(|p| self.analizar_pagina(numero, p, opciones));
+                .and_then(|p| {
+                    // Un fallo del programa en una página rara no debe tirar un documento entero.
+                    catch_unwind(AssertUnwindSafe(|| self.analizar_pagina(numero, p, opciones)))
+                        .unwrap_or(Err(ErrorNucleo::Interno))
+                });
             paginas.push(match resultado {
                 Ok(p) => p,
                 // Sin modelos o con un número de página incorrecto fallarían todas.

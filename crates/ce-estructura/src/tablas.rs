@@ -284,6 +284,15 @@ pub fn tabla_sin_bordes(caja: Rect, palabras: Vec<Palabra>) -> Result<Tabla, Vec
             }
         }
         trozos.sort_by_key(|t| t.0);
+        // Al crecer, un trozo puede haber alcanzado las columnas de otro: son la misma celda.
+        trozos.dedup_by(|b, a| {
+            let juntos = b.0 <= a.1;
+            if juntos {
+                a.1 = a.1.max(b.1);
+                a.2.append(&mut b.2);
+            }
+            juntos
+        });
         let mut siguiente = 0;
         let mut celda = |c0: usize, c1: usize, ps: Vec<Palabra>| {
             let caja = Rect::desde_bordes(xs[c0], ys[f], xs[c1 + 1], ys[f + 1]);
@@ -300,8 +309,8 @@ pub fn tabla_sin_bordes(caja: Rect, palabras: Vec<Palabra>) -> Result<Tabla, Vec
         };
         for (c0, c1, ps) in trozos {
             (siguiente..c0).for_each(|c| celda(c, c, Vec::new()));
-            celda(c0.max(siguiente), c1.max(siguiente), ps);
-            siguiente = c1.max(siguiente) + 1;
+            celda(c0, c1, ps);
+            siguiente = c1 + 1;
         }
         (siguiente..columnas).for_each(|c| celda(c, c, Vec::new()));
     }
@@ -328,6 +337,30 @@ mod pruebas {
     fn palabra(texto: &str, x: f32, y: f32) -> Palabra {
         let caja = Rect { x, y, ancho: 5.0 * texto.chars().count() as f32, alto: 10.0 };
         Palabra { texto: texto.into(), caja, confianza: 1.0, estilo: None, texto_ocr: None }
+    }
+
+    #[test]
+    fn una_celda_de_varias_lineas_puede_ocupar_columnas_de_otra() {
+        let p = |t: &str, x: f32, y: f32, ancho: f32| Palabra {
+            texto: t.into(),
+            caja: Rect { x, y, ancho, alto: 10.0 },
+            confianza: 1.0,
+            estilo: None,
+            texto_ocr: None,
+        };
+        let mut palabras: Vec<Palabra> = (0..12)
+            .flat_map(|f| (0..3).map(move |c| (f, c)))
+            .map(|(f, c)| p("dato", 100.0 * c as f32, 30.0 * f as f32, 40.0))
+            .collect();
+        // Segunda línea de la última celda, que empieza en la columna anterior.
+        palabras.push(p("continuación", 110.0, 342.0, 125.0));
+        let caja = Rect::envolver(palabras.iter().map(|p| &p.caja)).unwrap();
+        let t = tabla_sin_bordes(caja, palabras).unwrap();
+        assert_eq!(t.columnas, 3);
+        for f in 0..t.filas {
+            let ancho: u32 = t.celdas.iter().filter(|c| c.fila == f).map(|c| c.columnas_unidas).sum();
+            assert_eq!(ancho, 3, "fila {f}");
+        }
     }
 
     #[test]
