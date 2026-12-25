@@ -11,7 +11,7 @@ y no hace falta terminar todos para empezar a usarlo.
 | --- | --- | --- |
 | 1 | Núcleo: OCR, estructura y aprendizaje | Hecho |
 | 2 | Exportar a PDF con texto, Word y Excel | Pendiente |
-| 3 | Extraer campos | Pendiente |
+| 3 | Extraer campos | Hecho |
 | 4 | Aplicación de ventanas con Slint | Pendiente |
 
 ## 1. Núcleo
@@ -60,12 +60,35 @@ y LibreOffice los abren sin avisos.
 
 ## 3. Extraer campos
 
-- Plantillas por tipo de documento, con campos como fecha, NIF, total o número
-  de factura.
-- Cada campo se busca por su etiqueta y su posición, y se valida: la letra del
-  NIF, la suma de los importes, el formato de la fecha.
-- Aprende dónde está cada campo a partir de unos pocos ejemplos corregidos.
-- Resultado en Excel, CSV o JSON, uno por documento o todos juntos.
+Lo hace `ce-campos`.
+
+1. **Marcar.** Se dibujan recuadros sobre un PDF de muestra. De cada uno se
+   propone el nombre, por la etiqueta de al lado, y el tipo de dato.
+2. **Guardar la plantilla.** Un JSON con los recuadros y palabras impresas de la
+   muestra, que sirven de referencia.
+3. **Recolocar.** En otro documento igual, los recuadros se ajustan aunque la
+   página esté desplazada, torcida o a otra escala. Si el dato ha bajado porque la
+   tabla de encima tiene más filas, se sigue a su etiqueta.
+4. **Leer.** Texto digital u OCR. Lo vacío, ilegible o no válido se vuelve a leer
+   en la imagen.
+5. **Comprobar.** Letra del NIF, control del IBAN, fechas que existen e importes.
+   Lo que no cuadra se marca para revisarlo, con el motivo.
+6. **Guardar.** Excel, CSV o JSON, un documento por fila.
+
+Límites conocidos:
+
+- El tipo NIF y la forma de los teléfonos son los de España. Para documentos de
+  otros países se usa el tipo texto.
+- No interpreta casillas marcadas, firmas ni escritura a mano.
+- Los campos de texto no se pueden comprobar: si el OCR pierde una tilde en un
+  escaneado malo, no avisa.
+
+Medido con 36 facturas inventadas (digitales, bien escaneadas y mal escaneadas;
+movidas, torcidas y con distinto número de filas): salen bien 249 de 252 datos y
+los otros 3 solo pierden una tilde. La primera pasada, antes de arreglar un fallo
+con las tablas cortas que descubrieron estas mismas facturas, dio 246. Con 44 páginas
+reales vueltas a escanear de forma simulada, reconoce el impreso en las 42 que
+tienen texto suficiente y no confunde ninguna con otra.
 
 ## 4. Aplicación
 

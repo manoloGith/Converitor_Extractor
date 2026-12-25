@@ -1,0 +1,14 @@
+[package]
+name = "ce-edicion"
+description = "Corrección de un documento reconocido: texto, bloques, tablas, repaso de dudas y deshacer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+ce-modelo.workspace = true
+serde.workspace = true
+serde_json.workspace = true
