@@ -18,7 +18,7 @@ component Recuadro inherits Rectangle {
 
     if root.marco.etiqueta != "" : Rectangle {
         x: 0;
-        y: root.marco.elegido ? -self.height : 0px;
+        y: root.marco.y * root.escala * 1px > self.height ? -self.height : 0px;
         width: min(nombre.preferred-width + 8px, max(root.width, 60px));
         height: nombre.preferred-height + 2px;
         background: root.tinte.with-alpha(0.85);
