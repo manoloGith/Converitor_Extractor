@@ -1,0 +1,345 @@
+//! Añade el texto reconocido al PDF original sin tocar lo que se ve.
+
+use super::capa::{self, Fuente, comprimido};
+use super::contenido::{Estado, IDENTIDAD, Matriz, Orden, multiplicar, recorrer};
+use crate::ErrorExportar;
+use ce_modelo::{Documento, OrigenTexto, Pagina, Rect};
+use lopdf::{Dictionary, Document, LoadOptions, Object, ObjectId, Stream};
+use std::ops::Range;
+use std::path::Path;
+
+/// Tope al descomprimir el contenido de una página, por si el PDF es malicioso.
+const MAXIMO: usize = 128 << 20;
+/// Formularios dentro de formularios que se siguen.
+const PROFUNDIDAD: usize = 8;
+
+pub fn crear(
+    doc: &Documento,
+    original: &Path,
+    contrasena: Option<&str>,
+) -> Result<(Document, Vec<String>), ErrorExportar> {
+    let datos = std::fs::read(original).map_err(|error| ErrorExportar::Leer { ruta: original.to_path_buf(), error })?;
+    let opciones = LoadOptions { password: contrasena.map(Into::into), ..Default::default() };
+    let mut pdf = Document::load_mem_with_options(&datos, opciones).map_err(|e| match e {
+        lopdf::Error::InvalidPassword | lopdf::Error::Unimplemented(_) | lopdf::Error::Decryption(_) => {
+            ErrorExportar::Contrasena
+        }
+        e => e.into(),
+    })?;
+    drop(datos);
+    if pdf.is_encrypted() {
+        return Err(ErrorExportar::Contrasena);
+    }
+    let mut avisos = Vec::new();
+    if pdf.was_encrypted() {
+        avisos.push("El PDF original estaba protegido; el nuevo no lleva contraseña.".to_string());
+    }
+
+    let ids = pdf.get_pages();
+    let mut fuente = Fuente::default();
+    let id_fuente = pdf.new_object_id();
+    let mut cambiadas = 0;
+    for pagina in &doc.paginas {
+        let nuevo = match pagina.origen {
+            OrigenTexto::Ocr | OrigenTexto::Mixto => true,
+            OrigenTexto::Digital | OrigenTexto::SinTexto => false,
+        };
+        let Some(&id) = ids.get(&pagina.numero).filter(|_| nuevo) else { continue };
+        anadir_texto(&mut pdf, id, pagina, &mut fuente, id_fuente)?;
+        cambiadas += 1;
+    }
+    if cambiadas == 0 {
+        // Nada que añadir: no queda una referencia a un objeto sin crear.
+        return Ok((pdf, avisos));
+    }
+    fuente.guardar(&mut pdf, id_fuente);
+    if let Ok(catalogo) = pdf.catalog_mut()
+        && !catalogo.has(b"Lang")
+    {
+        catalogo.set("Lang", Object::string_literal(doc.idioma.as_str()));
+    }
+    if esta_firmado(&pdf) {
+        avisos.push("El PDF original tenía una firma digital, que deja de ser válida en el nuevo. Conserva el original.".into());
+    }
+    pdf.prune_objects();
+    Ok((pdf, avisos))
+}
+
+fn esta_firmado(pdf: &Document) -> bool {
+    pdf.objects.values().any(|o| {
+        let Ok(d) = o.as_dict() else { return false };
+        d.has(b"ByteRange") && d.has(b"Contents")
+    })
+}
+
+/// Atributo de página que puede estar en ella o en sus nodos superiores.
+fn heredado<'a>(pdf: &'a Document, pagina: ObjectId, clave: &[u8]) -> Option<&'a Object> {
+    let mut nodo = pdf.get_dictionary(pagina).ok()?;
+    for _ in 0..64 {
+        if let Ok(v) = nodo.get_deref(clave, pdf) {
+            return Some(v);
+        }
+        nodo = nodo.get_deref(b"Parent", pdf).ok()?.as_dict().ok()?;
+    }
+    None
+}
+
+fn numeros<const N: usize>(pdf: &Document, o: &Object) -> Option<[f32; N]> {
+    let v: Vec<f32> = o.as_array().ok()?.iter().filter_map(|n| pdf.dereference(n).ok()?.1.as_float().ok()).collect();
+    v.try_into().ok()
+}
+
+fn caja(pdf: &Document, pagina: ObjectId, clave: &[u8]) -> Option<Rect> {
+    let [x0, y0, x1, y1] = numeros(pdf, heredado(pdf, pagina, clave)?)?;
+    Some(Rect::desde_bordes(x0, y0, x1, y1)).filter(|r| r.area() > 0.0)
+}
+
+/// Zona visible de la página, en coordenadas del PDF.
+fn zona_visible(pdf: &Document, pagina: ObjectId) -> Rect {
+    let papel = caja(pdf, pagina, b"MediaBox").unwrap_or(Rect { x: 0.0, y: 0.0, ancho: 612.0, alto: 792.0 });
+    let Some(corte) = caja(pdf, pagina, b"CropBox").filter(|c| c.interseccion(&papel) > 0.0) else { return papel };
+    Rect::desde_bordes(
+        corte.x.max(papel.x),
+        corte.y.max(papel.y),
+        corte.derecha().min(papel.derecha()),
+        corte.abajo().min(papel.abajo()),
+    )
+}
+
+/// Pasa de la página como se ve, con el origen arriba, a las coordenadas del PDF.
+fn a_pdf(zona: &Rect, giro: i64, (x, y): (f32, f32)) -> (f32, f32) {
+    match giro.rem_euclid(360) {
+        90 => (zona.x + y, zona.y + x),
+        180 => (zona.derecha() - x, zona.y + y),
+        270 => (zona.derecha() - y, zona.abajo() - x),
+        _ => (zona.x + x, zona.abajo() - y),
+    }
+}
+
+fn anadir_texto(
+    pdf: &mut Document,
+    id: ObjectId,
+    pagina: &Pagina,
+    fuente: &mut Fuente,
+    id_fuente: ObjectId,
+) -> Result<(), ErrorExportar> {
+    let zona = zona_visible(pdf, id);
+    let giro = heredado(pdf, id, b"Rotate").and_then(|r| r.as_i64().ok()).unwrap_or(0);
+    // Copia propia de la página: la original puede ser común a varias.
+    let mut recursos = heredado(pdf, id, b"Resources").and_then(|r| r.as_dict().ok()).cloned().unwrap_or_default();
+    let mut fuentes = recursos.get_deref(b"Font", pdf).and_then(Object::as_dict).cloned().unwrap_or_default();
+    let nombre = (0..).map(|i| format!("CeTexto{i}")).find(|n| !fuentes.has(n.as_bytes())).unwrap_or_default();
+
+    let solo_nuevas = pagina.origen == OrigenTexto::Mixto;
+    let texto = capa::escribir(
+        pagina,
+        fuente,
+        &nombre,
+        // En una página mixta, las palabras con estilo ya están en el PDF.
+        |p| !solo_nuevas || p.estilo.is_none(),
+        |x, y| a_pdf(&zona, giro, pagina.enderezado.a_original((x, y), pagina.ancho, pagina.alto)),
+    );
+    if texto.is_empty() {
+        return Ok(());
+    }
+
+    let (previo, sin_cerrar) = match pdf.get_page_content_with_limit(id, MAXIMO) {
+        Ok(datos) if solo_nuevas => {
+            let abiertas = recorrer(&datos, Estado { matriz: IDENTIDAD, invisible: false }, |_, _| ());
+            (None, abiertas)
+        }
+        Ok(datos) => {
+            let (limpio, abiertas) = quitar_texto(pdf, datos, &mut recursos, &zona);
+            (limpio, abiertas)
+        }
+        Err(_) => (None, 0),
+    };
+    let mut cierre = b"\n".to_vec();
+    cierre.extend(b"Q ".repeat(sin_cerrar + 1));
+    cierre.push(b'\n');
+    cierre.extend(texto);
+
+    let mut partes = vec![Object::Reference(pdf.add_object(Stream::new(Dictionary::new(), b"q\n".to_vec())))];
+    match previo {
+        Some(datos) => partes.push(pdf.add_object(comprimido(Dictionary::new(), datos)).into()),
+        None => partes.extend(pdf.get_page_contents(id).into_iter().map(Object::Reference)),
+    }
+    partes.push(pdf.add_object(comprimido(Dictionary::new(), cierre)).into());
+
+    fuentes.set(nombre, id_fuente);
+    recursos.set("Font", fuentes);
+    let dic = pdf.get_dictionary_mut(id)?;
+    dic.set("Resources", recursos);
+    dic.set("Contents", partes);
+    Ok(())
+}
+
+/// Contenido de la página o de un formulario incluido en ella.
+struct Trozo {
+    datos: Vec<u8>,
+    /// Trozo que lo dibuja, el nombre que le da y su objeto.
+    padre: Option<(usize, Vec<u8>, ObjectId)>,
+    recursos: Dictionary,
+}
+
+struct Texto {
+    trozo: usize,
+    rango: Range<usize>,
+    /// Lo que ocupa su lugar si se quita: el salto de línea que llevan `'` y `"`.
+    resto: Vec<u8>,
+    borrar: bool,
+}
+
+/// Retira el texto de un OCR anterior, que se mezclaría con el nuevo al copiar.
+///
+/// - Se borra el que no se ve: invisible o tapado por la imagen de la página.
+/// - El que se ve se deja, marcado para que no se copie: ya está en el nuevo.
+///
+/// Devuelve `None` si no hay nada que cambiar.
+fn quitar_texto(
+    pdf: &mut Document,
+    datos: Vec<u8>,
+    recursos: &mut Dictionary,
+    zona: &Rect,
+) -> (Option<Vec<u8>>, usize) {
+    let mut trozos = vec![Trozo { datos, padre: None, recursos: recursos.clone() }];
+    let mut textos = Vec::new();
+    let sin_cerrar =
+        buscar(pdf, &mut trozos, &mut textos, 0, Estado { matriz: IDENTIDAD, invisible: false }, zona, 0);
+    if textos.is_empty() {
+        return (None, sin_cerrar);
+    }
+    // De dentro hacia fuera, porque cada formulario cambiado cambia al que lo contiene.
+    let mut cambiados = vec![false; trozos.len()];
+    for i in (0..trozos.len()).rev() {
+        let propios: Vec<&Texto> = textos.iter().filter(|t| t.trozo == i).collect();
+        if propios.is_empty() && !cambiados[i] {
+            continue;
+        }
+        let limpio = reescribir(&trozos[i].datos, &propios);
+        let Some((padre, nombre, id)) = trozos[i].padre.take() else {
+            trozos[i].datos = limpio;
+            continue;
+        };
+        let Ok(original) = pdf.get_object(id).and_then(Object::as_stream) else { continue };
+        let mut dic = original.dict.clone();
+        for clave in [&b"Filter"[..], b"DecodeParms", b"Length"] {
+            dic.remove(clave);
+        }
+        dic.set("Resources", std::mem::take(&mut trozos[i].recursos));
+        let copia = pdf.add_object(comprimido(dic, limpio));
+        let recursos = &mut trozos[padre].recursos;
+        let mut objetos = recursos.get_deref(b"XObject", pdf).and_then(Object::as_dict).cloned().unwrap_or_default();
+        objetos.set(nombre, copia);
+        recursos.set("XObject", objetos);
+        cambiados[padre] = true;
+    }
+    let pagina = trozos.swap_remove(0);
+    *recursos = pagina.recursos;
+    (Some(pagina.datos), sin_cerrar)
+}
+
+fn buscar(
+    pdf: &Document,
+    trozos: &mut Vec<Trozo>,
+    textos: &mut Vec<Texto>,
+    actual: usize,
+    estado: Estado,
+    zona: &Rect,
+    nivel: usize,
+) -> usize {
+    let datos = std::mem::take(&mut trozos[actual].datos);
+    let recursos = trozos[actual].recursos.clone();
+    let objetos = recursos.get_deref(b"XObject", pdf).and_then(Object::as_dict).ok();
+    let sin_cerrar = recorrer(&datos, estado, |orden, estado| match orden {
+        Orden::Texto { rango, operador, operandos } => {
+            let resto = match (operador, &operandos[..]) {
+                (b"'", _) => b"T*".to_vec(),
+                (b"\"", [palabra, letra, _]) => [palabra, &b" Tw "[..], letra, b" Tc T*"].concat(),
+                _ => Vec::new(),
+            };
+            textos.push(Texto { trozo: actual, rango, resto, borrar: estado.invisible });
+        }
+        Orden::Objeto { nombre } => {
+            let Some(id) = objetos.and_then(|o| o.get(nombre).ok()).and_then(|o| o.as_reference().ok()) else { return };
+            let Ok(objeto) = pdf.get_object(id).and_then(Object::as_stream) else { return };
+            match objeto.dict.get(b"Subtype").and_then(Object::as_name) {
+                Ok(b"Image") => {
+                    if es_opaca(pdf, &objeto.dict) && tapa(&estado.matriz, zona) {
+                        textos.iter_mut().for_each(|t| t.borrar = true);
+                    }
+                }
+                Ok(b"Form") => {
+                    let repetido =
+                        trozos.iter().any(|t| t.padre.as_ref().is_some_and(|(p, n, _)| *p == actual && n == nombre));
+                    if nivel >= PROFUNDIDAD || repetido {
+                        return;
+                    }
+                    let datos = if objeto.is_compressed() {
+                        objeto.decompressed_content_with_limit(MAXIMO)
+                    } else {
+                        Ok(objeto.content.clone())
+                    };
+                    let Ok(datos) = datos else { return };
+                    let propia = objeto.dict.get_deref(b"Matrix", pdf).ok().and_then(|m| numeros(pdf, m));
+                    let recursos_hijo = objeto.dict.get_deref(b"Resources", pdf).and_then(Object::as_dict);
+                    trozos.push(Trozo {
+                        datos,
+                        padre: Some((actual, nombre.to_vec(), id)),
+                        recursos: recursos_hijo.unwrap_or(&recursos).clone(),
+                    });
+                    let matriz = multiplicar(&propia.unwrap_or(IDENTIDAD), &estado.matriz);
+                    let hijo = trozos.len() - 1;
+                    buscar(pdf, trozos, textos, hijo, Estado { matriz, ..*estado }, zona, nivel + 1);
+                }
+                _ => {}
+            }
+        }
+    });
+    trozos[actual].datos = datos;
+    sin_cerrar
+}
+
+fn es_opaca(pdf: &Document, imagen: &Dictionary) -> bool {
+    let mascara = imagen.get_deref(b"ImageMask", pdf).and_then(Object::as_bool).unwrap_or(false);
+    !mascara && !imagen.has(b"SMask") && !imagen.has(b"Mask")
+}
+
+/// Si una imagen dibujada con esa matriz cubre casi toda la página.
+fn tapa(m: &Matriz, zona: &Rect) -> bool {
+    let recta = (m[1].abs() + m[2].abs()).min(m[0].abs() + m[3].abs()) < 1.0;
+    let imagen = Rect::desde_bordes(m[4], m[5], m[4] + m[0] + m[2], m[5] + m[1] + m[3]);
+    recta && zona.dentro_de(&imagen) > 0.95
+}
+
+fn reescribir(datos: &[u8], textos: &[&Texto]) -> Vec<u8> {
+    let mut salida = Vec::with_capacity(datos.len() + 32 * textos.len());
+    let mut desde = 0;
+    for t in textos {
+        salida.extend(&datos[desde..t.rango.start]);
+        if t.borrar {
+            salida.extend(&t.resto);
+        } else {
+            salida.extend(b"/Span <</ActualText <FEFF>>> BDC ");
+            salida.extend(&datos[t.rango.clone()]);
+            salida.extend(b" EMC");
+        }
+        desde = t.rango.end;
+    }
+    salida.extend(&datos[desde..]);
+    salida
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn coordenadas_con_giro_y_recorte() {
+        let zona = Rect { x: 10.0, y: 20.0, ancho: 200.0, alto: 100.0 };
+        // La esquina superior izquierda visible.
+        for (giro, esquina) in [(0, (10.0, 120.0)), (90, (10.0, 20.0)), (180, (210.0, 20.0)), (270, (210.0, 120.0)), (-90, (210.0, 120.0))] {
+            assert_eq!(a_pdf(&zona, giro, (0.0, 0.0)), esquina, "{giro}");
+        }
+    }
+}

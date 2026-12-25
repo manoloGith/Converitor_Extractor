@@ -5,6 +5,7 @@
 mod ajustes;
 mod app;
 mod campos;
+mod exportar;
 mod lienzo;
 mod tareas;
 mod visor;

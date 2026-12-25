@@ -13,6 +13,8 @@ ce-modelo.workspace = true
 ce-nucleo.workspace = true
 ce-campos.workspace = true
 serde_json.workspace = true
+ce-exportar.workspace = true
+ce-pdf.workspace = true
 ce-aprendizaje.workspace = true
 clap = { version = "4", features = ["derive"] }
 flate2 = "1"

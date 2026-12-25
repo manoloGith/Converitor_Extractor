@@ -3,7 +3,8 @@
 //! Hace una cosa cada vez, a propósito: así nunca gasta más CPU que la configurada.
 
 use ce_campos::{Plantilla, Registro};
-use ce_modelo::{Bloque, Documento, Enderezado, Pagina, Rect, TipoBloque};
+use crate::exportar::{Formato, Lote, exportar};
+use ce_modelo::{Bloque, Documento, Enderezado, Linea, Pagina, Rect, TipoBloque};
 use ce_nucleo::{Aprendido, Config, ErrorNucleo, Nucleo, Opciones, PaginaPreparada};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -43,6 +44,8 @@ pub enum Tarea {
     LeerZona { apertura: u64, origen: Origen, zona: Zona },
     /// Saca los campos y vuelve a mirar en la imagen los vacíos y los dudosos.
     Campos { apertura: u64, turno: u64, origen: Origen, datos: Box<(Documento, Plantilla)> },
+    Exportar { origen: Origen, doc: Box<Documento>, destino: PathBuf, formato: Formato, resaltar: bool },
+    Lote(Box<Lote>),
     Aprender(Box<(Documento, Documento)>),
 }
 
@@ -52,6 +55,10 @@ pub enum Aviso {
     ReconocidoTodo { apertura: u64, cancelado: bool },
     Zona { apertura: u64, zona: Zona, bloque: Box<Bloque> },
     Campos { apertura: u64, turno: u64, registro: Box<Registro> },
+    /// Con los avisos de la exportación, o el motivo del fallo.
+    Exportado { destino: PathBuf, hecho: Result<Vec<String>, String> },
+    EnLote { fila: usize, estado: i32, detalle: String },
+    LoteTerminado(String),
     Aprendido(Aprendido),
     Error(String),
 }
@@ -82,13 +89,13 @@ pub fn arrancar(config: Config, avisar: impl Fn(Aviso) + Send + 'static) -> Obre
     Obrero { enviar, cancelar, hilo }
 }
 
-struct Taller {
+pub struct Taller {
     config: Config,
     nucleo: Option<Nucleo>,
     /// Última página de la que se leyó una zona, por si la siguiente es de la misma.
     preparada: Option<(Origen, u32, Enderezado, PaginaPreparada)>,
-    cancelar: Arc<AtomicBool>,
-    avisar: Box<dyn Fn(Aviso) + Send>,
+    pub cancelar: Arc<AtomicBool>,
+    pub avisar: Box<dyn Fn(Aviso) + Send>,
     receptor: Receiver<Tarea>,
     /// Lo que llegó durante un trabajo largo y puede esperar.
     cola: VecDeque<Tarea>,
@@ -119,10 +126,21 @@ impl Taller {
                 Tarea::LeerZona { apertura, origen, zona } => self.leer_zona(&origen, &zona).map(|bloque| {
                     (self.avisar)(Aviso::Zona { apertura, zona, bloque: Box::new(bloque) });
                 }),
-                Tarea::Campos { apertura, turno, origen, datos } => self.nucleo().map(|_| {
-                    let registro = self.sacar_campos(&origen, &datos.0, &datos.1);
+                Tarea::Campos { apertura, turno, origen, datos } => {
+                    let (doc, plantilla) = *datos;
+                    let registro = plantilla.extraer_con(&doc, &mut |p, caja| self.releer(&origen, p, caja));
                     (self.avisar)(Aviso::Campos { apertura, turno, registro: Box::new(registro) });
-                }),
+                    Ok(())
+                }
+                Tarea::Exportar { origen, doc, destino, formato, resaltar } => {
+                    let hecho = exportar(&origen, &doc, &destino, formato, resaltar);
+                    (self.avisar)(Aviso::Exportado { destino, hecho });
+                    Ok(())
+                }
+                Tarea::Lote(lote) => {
+                    self.convertir(*lote);
+                    Ok(())
+                }
                 Tarea::Aprender(par) => self.nucleo().and_then(|n| n.aprender(&par.0, &par.1)).map(|a| {
                     (self.avisar)(Aviso::Aprendido(a));
                 }),
@@ -132,7 +150,7 @@ impl Taller {
             }
     }
 
-    fn nucleo(&mut self) -> Result<&Nucleo, ErrorNucleo> {
+    pub fn nucleo(&mut self) -> Result<&Nucleo, ErrorNucleo> {
         if self.nucleo.is_none() {
             self.nucleo = Some(Nucleo::nuevo(self.config.clone())?);
         }
@@ -158,11 +176,10 @@ impl Taller {
         Ok(())
     }
 
-    fn sacar_campos(&mut self, origen: &Origen, doc: &Documento, plantilla: &Plantilla) -> Registro {
-        plantilla.extraer_con(doc, &mut |p, caja| {
-            let zona = Zona { pagina: p.numero, giro: p.enderezado, caja, tipo: TipoBloque::Parrafo, bloque: None };
-            Some(self.leer_zona(origen, &zona).ok()?.lineas)
-        })
+    /// Vuelve a mirar una zona en la imagen, para los campos vacíos o dudosos.
+    pub fn releer(&mut self, origen: &Origen, p: &Pagina, caja: Rect) -> Option<Vec<Linea>> {
+        let zona = Zona { pagina: p.numero, giro: p.enderezado, caja, tipo: TipoBloque::Parrafo, bloque: None };
+        Some(self.leer_zona(origen, &zona).ok()?.lineas)
     }
 
     fn leer_zona(&mut self, origen: &Origen, zona: &Zona) -> Result<Bloque, ErrorNucleo> {

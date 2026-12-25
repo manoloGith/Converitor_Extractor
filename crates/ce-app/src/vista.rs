@@ -207,10 +207,6 @@ pub fn eleccion_de(s: &Sitio) -> Eleccion {
     Eleccion { bloque: Some(s.bloque.clone()), celda: s.celda }
 }
 
-pub fn textos(v: impl IntoIterator<Item = impl Into<SharedString>>) -> ModelRc<SharedString> {
-    modelo(v.into_iter().map(Into::into).collect())
-}
-
 #[cfg(test)]
 mod pruebas {
     use super::*;

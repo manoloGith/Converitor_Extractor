@@ -141,7 +141,7 @@ component Exportar inherits Marco {
         }
     }
     if Programa.clase-exportar == 2 : Parrafo { text: "Cada tabla irá en una hoja, con los números y las fechas listos para calcular."; }
-    ComboBox {
+    if Programa.clase-exportar != 0 : ComboBox {
         model: ["Todas las páginas reconocidas", "Solo la página actual"];
         current-index <=> root.paginas;
     }
@@ -193,10 +193,16 @@ component Lote inherits Marco {
         if campos.checked : ComboBox {
             width: 240px;
             enabled: !Programa.lote-en-marcha;
-            model: Programa.plantillas;
+            model: Programa.plantillas-lote;
             current-index <=> root.plantilla;
         }
     }
+    if campos.checked : CheckBox {
+        text: "Cada PDF trae varios documentos iguales seguidos";
+        enabled: !Programa.lote-en-marcha;
+        checked <=> root.varios;
+    }
+    in-out property <bool> varios;
     in-out property <int> plantilla;
     Rectangle {
         height: 240px;
@@ -226,6 +232,7 @@ component Lote inherits Marco {
             }
         }
     }
+    if campos.checked && Programa.plantillas-lote.length < 2 : Parrafo { text: "Aún no hay plantillas. Abre un documento de muestra, dibuja los recuadros en «Campos» y guárdalos como plantilla."; }
     if Programa.lote-en-marcha : ProgressIndicator { progress: Programa.avance; }
     Parrafo { text: Programa.resumen-lote; visible: self.text != ""; }
     HorizontalLayout {
@@ -237,11 +244,11 @@ component Lote inherits Marco {
         Button {
             text: "Convertir";
             primary: true;
-            enabled: !Programa.lote-en-marcha && !Programa.ocupado && Programa.filas-lote.length > 0 && (pdf.checked || word.checked || excel.checked || campos.checked);
-            clicked => { Programa.empezar-lote(pdf.checked, word.checked, excel.checked, campos.checked, root.plantilla, subcarpetas.checked); }
+            enabled: !Programa.lote-en-marcha && !Programa.ocupado && Programa.filas-lote.length > 0 && (pdf.checked || word.checked || excel.checked || (campos.checked && Programa.plantillas-lote.length > 1));
+            clicked => { Programa.empezar-lote({ pdf: pdf.checked, word: word.checked, excel: excel.checked, campos: campos.checked, plantilla: root.plantilla, varios: root.varios }); }
         }
     }
-    changed con-subcarpetas => { Programa.empezar-lote(false, false, false, false, -1, self.con-subcarpetas); }
+    changed con-subcarpetas => { Programa.listar-lote(self.con-subcarpetas); }
     property <bool> con-subcarpetas: subcarpetas.checked;
 }
 

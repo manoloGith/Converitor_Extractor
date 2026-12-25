@@ -12,6 +12,7 @@ publish = false
 ce-aprendizaje.workspace = true
 ce-campos.workspace = true
 ce-edicion.workspace = true
+ce-exportar.workspace = true
 ce-modelo.workspace = true
 ce-nucleo.workspace = true
 image.workspace = true

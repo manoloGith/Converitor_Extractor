@@ -88,6 +88,17 @@ export struct Ajustes {
     resaltar: bool,
 }
 
+export struct PedidoLote {
+    pdf: bool,
+    word: bool,
+    excel: bool,
+    campos: bool,
+    /// 0 para usar en cada PDF la plantilla que más se parezca.
+    plantilla: int,
+    /// Cada PDF trae varios documentos iguales seguidos.
+    varios: bool,
+}
+
 export enum Dialogo { ninguno, contrasena, repaso, exportar, lote, ajustes, acerca, plantilla, guardar-cambios, confirmar }
 
 export global Programa {
@@ -152,6 +163,7 @@ export global Programa {
 
     // Lote
     in property <[FilaLote]> filas-lote;
+    in property <[string]> plantillas-lote;
     in property <string> carpeta-lote;
     in property <string> salida-lote;
     in property <bool> lote-en-marcha;
@@ -217,7 +229,8 @@ export global Programa {
     callback abrir-lote();
     callback elegir-carpeta-lote();
     callback elegir-salida-lote();
-    callback empezar-lote(bool, bool, bool, bool, int, bool);
+    callback empezar-lote(PedidoLote);
+    callback listar-lote(bool);
     callback abrir-salida-lote();
 }
 

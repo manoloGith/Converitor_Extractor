@@ -1,0 +1,18 @@
+[package]
+name = "ce-exportar"
+description = "Exporta el documento reconocido a PDF con texto, Word y Excel, sin tener Office"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+ce-modelo.workspace = true
+ce-pdf.workspace = true
+ce-estructura.workspace = true
+image.workspace = true
+lopdf = { version = "0.48", default-features = false }
+rust_xlsxwriter = "0.107"
+thiserror.workspace = true
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }

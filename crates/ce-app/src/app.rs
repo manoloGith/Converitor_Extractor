@@ -5,6 +5,7 @@
 
 use crate::ajustes::Guardados;
 use crate::campos::{self, Campos};
+use crate::exportar::{self, EnMarcha};
 use crate::lienzo::{Escena, Hecho, Lienzo};
 use crate::tareas::{self, Aviso, Obrero, Origen, Tarea, Zona};
 use crate::visor::{self, Peticion, Vista};
@@ -89,6 +90,7 @@ pub struct App {
     siguiente: Option<Siguiente>,
     confirmacion: Option<Confirmacion>,
     pub campos: Campos,
+    pub lote: EnMarcha,
 }
 
 thread_local! {
@@ -159,6 +161,7 @@ pub fn preparar(ventana: &Ventana) {
         siguiente: None,
         confirmacion: None,
         campos: Campos::default(),
+        lote: EnMarcha::default(),
         ajustes,
     };
     app.mostrar_ajustes();
@@ -166,6 +169,7 @@ pub fn preparar(ventana: &Ventana) {
     APP.with(|a| *a.borrow_mut() = Some(app));
     conectar(ventana);
     campos::preparar(ventana);
+    exportar::preparar(ventana);
 }
 
 /// Al cerrar: enseña a la IA lo corregido y espera a que se guarde.
@@ -337,7 +341,7 @@ impl App {
         });
     }
 
-    fn abrir_dialogo(&self, d: Dialogo) {
+    pub fn abrir_dialogo(&self, d: Dialogo) {
         self.con_ventana(|p| p.set_dialogo(d));
     }
 
@@ -590,6 +594,9 @@ impl App {
                 plural(a.palabras, "palabra corregida", "palabras corregidas"),
                 plural(a.tipos, "cambio de tipo", "cambios de tipo")
             )),
+            Aviso::Exportado { destino, hecho } => self.exportado(&destino, hecho),
+            Aviso::EnLote { fila, estado, detalle } => self.en_lote(fila, estado, detalle),
+            Aviso::LoteTerminado(resumen) => self.lote_terminado(resumen),
             Aviso::Campos { apertura, turno, registro } if apertura == self.apertura => self.campos_leidos(turno, *registro),
             Aviso::Error(e) => {
                 self.poner_ocupado(false);
