@@ -1,0 +1,3 @@
+# El programa lleva dentro las bibliotecas de C de Microsoft: no hay que instalarlas aparte.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

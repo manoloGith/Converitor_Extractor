@@ -1,0 +1,124 @@
+import { Palette, ScrollView, ComboBox, Button, LineEdit } from "std-widgets.slint";
+import { Programa, Estilo, Dialogo } from "tipos.slint";
+import { BotonIcono, Separador } from "controles.slint";
+
+export component PanelCampos inherits Rectangle {
+    background: Palette.background;
+    VerticalLayout {
+        VerticalLayout {
+            padding: 8px;
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 6px;
+                VerticalLayout { alignment: center; Text { text: "Plantilla"; color: Palette.foreground; } }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: Programa.plantillas;
+                    current-index <=> Programa.plantilla-activa;
+                    enabled: Programa.abierto && !Programa.ocupado;
+                    selected => { Programa.cargar-plantilla(self.current-index); }
+                }
+                BotonIcono {
+                    icono: @image-url("iconos/guardar.svg");
+                    texto: "Guardar los recuadros como plantilla";
+                    activo: Programa.campos.length > 0;
+                    pulsado => { Programa.dialogo = Dialogo.plantilla; }
+                }
+                BotonIcono {
+                    icono: @image-url("iconos/borrar.svg");
+                    texto: "Borrar esta plantilla";
+                    activo: Programa.plantilla-activa > 0;
+                    pulsado => { Programa.borrar-plantilla(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Button {
+                    horizontal-stretch: 1;
+                    text: "Buscar datos habituales";
+                    enabled: Programa.pagina-reconocida && !Programa.ocupado;
+                    clicked => { Programa.buscar-habituales(); }
+                }
+                Button {
+                    horizontal-stretch: 1;
+                    text: "Guardar datos…";
+                    primary: true;
+                    enabled: Programa.campos.length > 0 && !Programa.ocupado;
+                    clicked => { Programa.exportar-campos(); }
+                }
+            }
+            if Programa.ajuste-plantilla != "" : Text { text: Programa.ajuste-plantilla; wrap: word-wrap; font-size: 11px; color: Palette.foreground; }
+        }
+        Rectangle { height: 1px; background: Palette.border; }
+        if Programa.campos.length == 0 : VerticalLayout {
+            alignment: center;
+            padding: 24px;
+            Text {
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                color: Palette.foreground;
+                text: !Programa.abierto ? "Abre un PDF para extraer sus datos."
+                    : !Programa.pagina-reconocida ? "Reconoce la página y después dibuja un recuadro sobre cada dato que te interese."
+                    : "Dibuja un recuadro sobre cada dato que te interese. Después puedes guardar los recuadros como plantilla para otros documentos iguales.";
+            }
+        }
+        if Programa.campos.length > 0 : ScrollView {
+            content-width: self.visible-width;
+            VerticalLayout {
+                padding: 8px;
+                spacing: 6px;
+                alignment: start;
+                for c[i] in Programa.campos : Rectangle {
+                    border-width: 1px;
+                    border-radius: 4px;
+                    border-color: c.elegido ? Estilo.color(100) : Palette.border;
+                    background: c.elegido ? Estilo.color(100).with-alpha(0.07) : Palette.alternate-background;
+                    TouchArea { clicked => { Programa.elegir-campo(i); } }
+                    VerticalLayout {
+                        padding: 6px;
+                        spacing: 4px;
+                        HorizontalLayout {
+                            spacing: 4px;
+                            LineEdit {
+                                horizontal-stretch: 1;
+                                text: c.nombre;
+                                placeholder-text: "Nombre del campo";
+                                edited(t) => { Programa.nombrar-campo(i, t); }
+                            }
+                            ComboBox {
+                                width: 105px;
+                                model: Programa.tipos-campo;
+                                current-index: c.tipo;
+                                selected => { Programa.tipo-de-campo(i, self.current-index); }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                BotonIcono { icono: @image-url("iconos/borrar.svg"); texto: "Quitar"; pulsado => { Programa.borrar-campo(i); } }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 9px;
+                                    height: 9px;
+                                    border-radius: 4.5px;
+                                    background: c.estado == 0 ? #2e8b57 : c.estado == 1 ? Estilo.duda : c.estado == 2 ? #c0392b : Palette.border;
+                                }
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: c.valor == "" ? (c.estado == 3 ? "Sin leer" : "Sin dato") : c.valor;
+                                wrap: word-wrap;
+                                font-weight: c.valor == "" ? 400 : 600;
+                                color: Palette.foreground;
+                            }
+                        }
+                        if c.motivo != "" : Text { text: c.motivo; wrap: word-wrap; font-size: 11px; color: Palette.foreground; }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,257 @@
+import { Palette } from "std-widgets.slint";
+
+/// Página en la tira de la izquierda.
+export struct Miniatura {
+    numero: int,
+    imagen: image,
+    lista: bool,
+    /// Alto dividido entre ancho.
+    proporcion: float,
+    /// 0 sin reconocer, 1 reconocida, 2 corregida, 3 con error, 4 en curso.
+    estado: int,
+}
+
+/// Recuadro sobre la página, en puntos.
+export struct Marco {
+    id: string,
+    x: float,
+    y: float,
+    ancho: float,
+    alto: float,
+    tipo: int,
+    etiqueta: string,
+    elegido: bool,
+}
+
+export struct CeldaVista {
+    indice: int,
+    /// Fracción del ancho de la tabla.
+    x: float,
+    ancho: float,
+    y: length,
+    alto: length,
+    texto: string,
+    vista: styled-text,
+    elegida: bool,
+    alineacion: int,
+}
+
+export struct BloqueVista {
+    id: string,
+    tipo: int,
+    etiqueta: string,
+    nivel: int,
+    alineacion: int,
+    texto: string,
+    vista: styled-text,
+    elegido: bool,
+    alto-tabla: length,
+    celdas: [CeldaVista],
+}
+
+export struct CampoVista {
+    nombre: string,
+    tipo: int,
+    valor: string,
+    /// 0 correcto, 1 dudoso, 2 no encontrado, 3 sin leer.
+    estado: int,
+    motivo: string,
+    elegido: bool,
+}
+
+export struct Duda {
+    imagen: image,
+    contexto: styled-text,
+    texto: string,
+    sugerencia: string,
+    leida: string,
+    numero: int,
+    total: int,
+    pagina: int,
+    /// Cambia con cada palabra, aunque se repita el número.
+    turno: int,
+}
+
+export struct FilaLote {
+    nombre: string,
+    /// 0 pendiente, 1 en curso, 2 terminado, 3 con error.
+    estado: int,
+    detalle: string,
+}
+
+export struct Ajustes {
+    /// 0 normal, 1 ligero, 2 mínimo.
+    consumo: int,
+    hilos: int,
+    forzar-ocr: bool,
+    corregir: bool,
+    resaltar: bool,
+}
+
+export struct PedidoLote {
+    pdf: bool,
+    word: bool,
+    excel: bool,
+    campos: bool,
+    /// 0 para usar en cada PDF la plantilla que más se parezca.
+    plantilla: int,
+    /// Cada PDF trae varios documentos iguales seguidos.
+    varios: bool,
+}
+
+export enum Dialogo { ninguno, contrasena, repaso, exportar, lote, ajustes, acerca, plantilla, guardar-cambios, confirmar }
+
+export global Programa {
+    // Documento
+    in property <string> titulo: "Converitor";
+    in property <bool> abierto;
+    in property <bool> ocupado;
+    in property <float> avance: -1;
+    in property <string> estado: "Abre un PDF para empezar.";
+    in property <bool> es-error;
+    in property <[Miniatura]> paginas;
+    in property <int> pagina;
+    in property <int> total-paginas;
+    in property <bool> pagina-reconocida;
+    in property <bool> algo-reconocido;
+    in property <string> error-pagina;
+
+    // Página
+    in property <image> imagen;
+    in property <float> ancho-pagina: 595;
+    in property <float> alto-pagina: 842;
+    /// Píxeles lógicos por punto.
+    in property <float> escala: 1;
+    in property <[Marco]> marcos;
+    in property <[Marco]> dudas-pagina;
+    in property <Marco> provisional;
+    in property <bool> hay-provisional;
+    in property <int> cursor;
+    in-out property <bool> dibujar;
+    in-out property <int> tipo-nuevo: 1;
+    in property <bool> puede-deshacer;
+    in property <bool> puede-rehacer;
+    in-out property <length> ancho-visor;
+    in-out property <length> alto-visor;
+
+    // Resultado
+    in-out property <int> panel;
+    in property <[BloqueVista]> bloques;
+    in property <bool> hay-elegido;
+    in property <int> tipo-elegido;
+    in property <int> nivel-elegido;
+    in property <bool> celda-elegida;
+    in property <int> dudas;
+    in-out property <bool> enfocar-texto;
+
+    // Campos
+    in property <[CampoVista]> campos;
+    in-out property <int> plantilla-activa;
+    in property <[string]> plantillas;
+    in property <string> ajuste-plantilla;
+    in property <[string]> tipos-campo;
+
+    // Diálogos
+    in-out property <Dialogo> dialogo;
+    in property <Duda> duda;
+    in property <int> clase-exportar;
+    in-out property <Ajustes> ajustes;
+    in property <string> resumen-aprendido;
+    in property <string> mensaje-dialogo;
+    in property <string> version;
+    in property <string> carpeta-datos;
+
+    // Lote
+    in property <[FilaLote]> filas-lote;
+    in property <[string]> plantillas-lote;
+    in property <string> carpeta-lote;
+    in property <string> salida-lote;
+    in property <bool> lote-en-marcha;
+    in property <string> resumen-lote;
+
+    callback abrir();
+    callback soltar-archivo(data-transfer);
+    pure callback admite-archivo(data-transfer) -> bool;
+    callback abrir-con-contrasena(string);
+    callback guardar();
+    callback guardar-como();
+    callback cerrar-con-cambios(int);
+    callback salir();
+    callback confirmar();
+    callback pedir-miniatura(int);
+    callback ir-a-pagina(int);
+    callback visor-cambiado();
+    callback acercar(float);
+    callback ajustar-pagina();
+    callback ajustar-ancho();
+    callback reconocer-todo();
+    callback reconocer-pagina();
+    callback cancelar();
+    callback deshacer();
+    callback rehacer();
+
+    callback pulsar(float, float);
+    callback arrastrar(float, float);
+    callback soltar(float, float);
+    callback mover(float, float);
+
+    callback elegir-bloque(string);
+    callback elegir-celda(string, int);
+    callback texto-cambiado(string, int, string);
+    callback volcar-texto();
+    callback cambiar-tipo(int);
+    callback cambiar-nivel(int);
+    callback borrar-elegido();
+    callback mover-orden(int);
+    callback cambiar-tabla(int);
+    callback cambiar-panel(int);
+
+    callback empezar-repaso();
+    callback responder-duda(string);
+    callback saltar-duda(int);
+
+    callback pedir-exportar(int);
+    callback exportar(int, int, bool, int);
+
+    callback elegir-campo(int);
+    callback nombrar-campo(int, string);
+    callback tipo-de-campo(int, int);
+    callback borrar-campo(int);
+    callback buscar-habituales();
+    callback guardar-plantilla(string);
+    callback cargar-plantilla(int);
+    callback borrar-plantilla();
+    callback exportar-campos();
+
+    callback guardar-ajustes();
+    callback olvidar();
+
+    callback abrir-lote();
+    callback elegir-carpeta-lote();
+    callback elegir-salida-lote();
+    callback empezar-lote(PedidoLote);
+    callback listar-lote(bool);
+    callback abrir-salida-lote();
+}
+
+export global Estilo {
+    out property <[string]> tipos: ["Título", "Párrafo", "Lista", "Tabla", "Imagen", "Leyenda", "Encabezado", "Pie de página", "Número de página", "Nota al pie", "Fórmula", "Sello"];
+    out property <bool> oscuro: Palette.color-scheme == ColorScheme.dark;
+    out property <brush> fondo-visor: oscuro ? #26282c : #d9dde3;
+    out property <color> duda: #e0a000;
+    out property <color> error: oscuro ? #ff8a80 : #b3261e;
+    out property <color> bien: oscuro ? #7ad08a : #1e7b34;
+    public pure function color(tipo: int) -> color {
+        if tipo == 0 { return #c0392b; }
+        if tipo == 2 { return #2471a3; }
+        if tipo == 3 { return #1f6fd0; }
+        if tipo == 4 { return #a93fb5; }
+        if tipo == 5 { return #7d6608; }
+        if tipo == 6 || tipo == 7 || tipo == 8 { return #707b7c; }
+        if tipo == 9 { return #5d6d7e; }
+        if tipo == 10 { return #117a65; }
+        if tipo == 11 { return #ba4a00; }
+        if tipo == 100 { return #d9730d; }
+        return #2e8b57;
+    }
+}

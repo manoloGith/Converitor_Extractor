@@ -222,10 +222,14 @@ pub fn tramos(lineas: &[Linea]) -> Vec<Tramo<'_>> {
 /// Las palabras de [`unir_parrafo`] una a una, para conservar su estilo.
 pub fn tramos_parrafo(lineas: &[Linea]) -> Vec<Tramo<'_>> {
     let derecha = lineas.iter().map(|l| l.caja.derecha()).fold(f32::MIN, f32::max);
-    separar(lineas, |a, b| {
+    let cabia = |a: &Linea, b: &Linea| {
         let primera = b.palabras.first().map_or(0.0, |p| p.caja.ancho);
         a.caja.derecha() + primera + 1.5 * a.caja.alto < derecha
-    })
+    };
+    // Si casi todas las líneas son cortas, la más larga también acaba a propósito.
+    let cortas = lineas.windows(2).filter(|l| cabia(&l[0], &l[1])).count();
+    let sueltas = 2 * cortas > lineas.len().saturating_sub(1);
+    separar(lineas, |a, b| sueltas || cabia(a, b))
 }
 
 fn separar(lineas: &[Linea], salto: impl Fn(&Linea, &Linea) -> bool) -> Vec<Tramo<'_>> {

@@ -30,11 +30,14 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: cargo-${{ matrix.sistema }}-${{ hashFiles('Cargo.lock') }}
+          key: cargo-${{ matrix.sistema }}-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
       - uses: actions/cache@v6
         with:
           path: runtime
           key: runtime-${{ matrix.sistema }}-${{ hashFiles('crates/ce-cli/src/preparar.rs') }}
+      - name: Instalar lo que necesita la ventana en Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig-dev
       - name: Compilar
         run: cargo build --release --locked --all-targets
       - name: Pruebas rápidas
@@ -45,9 +48,40 @@ jobs:
         run: cargo test --release --locked -p ce-nucleo -p ce-campos --test pdf_de_prueba -- --ignored --test-threads 1
       - name: Pruebas de exportación
         run: cargo test --release --locked -p ce-exportar --test exportacion -- --ignored
+      - name: Preparar la carpeta portable
+        if: runner.os == 'Windows'
+        run: python herramientas/empaquetar.py --runtime runtime --salida dist
+      - name: Comprobar que la carpeta portable funciona sola
+        if: runner.os == 'Windows'
+        run: |
+          dist/Converitor/converitor-consola.exe analizar pruebas/pdf/factura_escaneado.pdf --salida comprobacion
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (-not (Select-String -Path comprobacion/texto.txt -Pattern "B12345674" -Quiet)) { exit 1 }
+      - name: Comprobar que la ventana se abre
+        if: runner.os == 'Windows'
+        run: |
+          $p = Start-Process dist/Converitor/Converitor.exe -ArgumentList (Resolve-Path dist/Converitor/ejemplos/factura_escaneado.pdf) -PassThru
+          Start-Sleep 12
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $zona = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $foto = New-Object System.Drawing.Bitmap $zona.Width, $zona.Height
+          [System.Drawing.Graphics]::FromImage($foto).CopyFromScreen($zona.Location, [System.Drawing.Point]::Empty, $zona.Size)
+          $foto.Save("$PWD/ventana.png")
+          if ($p.HasExited) { Write-Error "La ventana se ha cerrado con el codigo $($p.ExitCode)"; exit 1 }
+          if ($p.MainWindowTitle -notlike "factura_escaneado*") { Write-Error "Titulo inesperado: $($p.MainWindowTitle)"; exit 1 }
+          Stop-Process $p
+          # El paquete sale sin datos de estas pruebas.
+          Get-ChildItem dist/Converitor/datos -Exclude LEEME.txt | Remove-Item -Recurse
+      - name: Guardar la imagen de la ventana
+        if: runner.os == 'Windows' && !cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Ventana
+          path: ventana.png
+          if-no-files-found: ignore
       - name: Guardar el programa de Windows
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v7
         with:
-          name: converitor-windows
-          path: target/release/converitor.exe
+          name: Converitor-Windows
+          path: dist

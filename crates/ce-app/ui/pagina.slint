@@ -1,0 +1,287 @@
+import { Palette, ScrollView, ListView, ComboBox, Button, Spinner } from "std-widgets.slint";
+import { Programa, Marco, Estilo } from "tipos.slint";
+import { BotonIcono, Separador } from "controles.slint";
+
+component Recuadro inherits Rectangle {
+    in property <Marco> marco;
+    in property <float> escala;
+    in property <bool> tenue;
+    property <color> tinte: Estilo.color(root.marco.tipo);
+
+    x: root.marco.x * root.escala * 1px;
+    y: root.marco.y * root.escala * 1px;
+    width: root.marco.ancho * root.escala * 1px;
+    height: root.marco.alto * root.escala * 1px;
+    border-width: root.marco.elegido ? 2px : 1px;
+    border-color: root.tinte;
+    background: root.tinte.with-alpha(root.marco.elegido ? 0.18 : root.tenue ? 0 : 0.07);
+
+    if root.marco.etiqueta != "" : Rectangle {
+        x: 0;
+        y: root.marco.y * root.escala * 1px > self.height ? -self.height : 0px;
+        width: min(nombre.preferred-width + 8px, max(root.width, 60px));
+        height: nombre.preferred-height + 2px;
+        background: root.tinte.with-alpha(0.85);
+        nombre := Text {
+            x: 4px;
+            width: parent.width - 6px;
+            text: root.marco.etiqueta;
+            font-size: 10px;
+            color: white;
+            overflow: elide;
+        }
+    }
+    for i in root.marco.elegido ? 8 : 0 : Rectangle {
+        // Tiradores: tres arriba, dos en medio y tres abajo.
+        property <int> k: i < 4 ? i : i + 1;
+        width: 8px;
+        height: 8px;
+        x: self.k.mod(3) * root.width / 2 - 4px;
+        y: floor(self.k / 3) * root.height / 2 - 4px;
+        background: white;
+        border-width: 1px;
+        border-color: root.tinte;
+    }
+}
+
+export component VisorPagina inherits Rectangle {
+    background: Estilo.fondo-visor;
+    clip: true;
+    property <length> ancho: Programa.ancho-pagina * Programa.escala * 1px;
+    property <length> alto: Programa.alto-pagina * Programa.escala * 1px;
+
+    init => {
+        Programa.ancho-visor = self.width;
+        Programa.alto-visor = self.height;
+    }
+    changed width => {
+        Programa.ancho-visor = self.width;
+        Programa.visor-cambiado();
+    }
+    changed height => {
+        Programa.alto-visor = self.height;
+        Programa.visor-cambiado();
+    }
+
+    desplazable := ScrollView {
+        content-width: max(self.visible-width, root.ancho + 24px);
+        content-height: max(self.visible-height, root.alto + 24px);
+        // Al cambiar de página se empieza por arriba.
+        property <int> pagina: Programa.pagina;
+        changed pagina => {
+            self.content-y = 0;
+        }
+
+        Rectangle {
+            width: desplazable.content-width;
+            height: desplazable.content-height;
+
+            hoja := Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: max(12px, (parent.height - self.height) / 2);
+                width: root.ancho;
+                height: root.alto;
+                background: white;
+
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: Programa.imagen;
+                    image-fit: fill;
+                    accessible-role: none;
+                }
+                for d in Programa.panel == 0 ? Programa.dudas-pagina : [] : Rectangle {
+                    x: d.x * Programa.escala * 1px;
+                    y: (d.y + d.alto) * Programa.escala * 1px - 1px;
+                    width: d.ancho * Programa.escala * 1px;
+                    height: 2px;
+                    background: Estilo.duda;
+                }
+                for m in Programa.marcos : Recuadro {
+                    marco: m;
+                    escala: Programa.escala;
+                    tenue: Programa.panel == 1;
+                }
+                if Programa.hay-provisional : Recuadro {
+                    marco: Programa.provisional;
+                    escala: Programa.escala;
+                }
+                raton := TouchArea {
+                    mouse-cursor: Programa.cursor == 1 ? MouseCursor.crosshair
+                        : Programa.cursor == 2 ? MouseCursor.move
+                        : Programa.cursor == 3 ? MouseCursor.nwse-resize
+                        : Programa.cursor == 4 ? MouseCursor.nesw-resize
+                        : Programa.cursor == 5 ? MouseCursor.ns-resize
+                        : Programa.cursor == 6 ? MouseCursor.ew-resize : MouseCursor.default;
+                    pointer-event(e) => {
+                        if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                            Programa.pulsar(self.mouse-x / 1px / Programa.escala, self.mouse-y / 1px / Programa.escala);
+                        }
+                        if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                            Programa.soltar(self.mouse-x / 1px / Programa.escala, self.mouse-y / 1px / Programa.escala);
+                        }
+                        if e.kind == PointerEventKind.move && !self.pressed {
+                            Programa.mover(self.mouse-x / 1px / Programa.escala, self.mouse-y / 1px / Programa.escala);
+                        }
+                    }
+                    moved => {
+                        Programa.arrastrar(self.mouse-x / 1px / Programa.escala, self.mouse-y / 1px / Programa.escala);
+                    }
+                    scroll-event(e) => {
+                        if e.modifiers.control {
+                            Programa.acercar(e.delta-y > 0 ? 1.15 : 1 / 1.15);
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+            }
+        }
+    }
+    if Programa.error-pagina != "" : Rectangle {
+        y: 8px;
+        height: aviso.preferred-height;
+        width: min(aviso.preferred-width, parent.width - 24px);
+        background: Palette.alternate-background;
+        border-color: Estilo.error;
+        border-width: 1px;
+        border-radius: 4px;
+        aviso := HorizontalLayout {
+            padding: 8px;
+            Text { text: Programa.error-pagina; wrap: word-wrap; color: Estilo.error; }
+        }
+    }
+}
+
+export component BarraPagina inherits Rectangle {
+    height: 36px;
+    background: Palette.alternate-background;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 4px;
+        VerticalLayout {
+            alignment: center;
+            Text { text: "Página \{Programa.pagina} de \{Programa.total-paginas}"; color: Palette.foreground; }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if Programa.panel == 0 : HorizontalLayout {
+            spacing: 4px;
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    text: "Dibujar zona";
+                    icon: @image-url("iconos/dibujar.svg");
+                    colorize-icon: true;
+                    checkable: true;
+                    checked <=> Programa.dibujar;
+                    enabled: Programa.pagina-reconocida && !Programa.ocupado;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                if Programa.dibujar : ComboBox {
+                    width: 150px;
+                    model: Estilo.tipos;
+                    current-index <=> Programa.tipo-nuevo;
+                }
+            }
+        }
+        if Programa.panel == 1 : VerticalLayout {
+            alignment: center;
+            Text { text: "Arrastra sobre la página para marcar un dato"; color: Estilo.color(100); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        for b in [
+            { icono: @image-url("iconos/menos.svg"), texto: "Alejar", factor: 0.8 },
+            { icono: @image-url("iconos/mas.svg"), texto: "Acercar", factor: 1.25 },
+        ] : VerticalLayout {
+            alignment: center;
+            BotonIcono { icono: b.icono; texto: b.texto; pulsado => { Programa.acercar(b.factor); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            Text {
+                width: 42px;
+                horizontal-alignment: center;
+                text: "\{round(Programa.escala * 75)} %";
+                color: Palette.foreground;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            BotonIcono { icono: @image-url("iconos/ajustar.svg"); texto: "Página entera"; pulsado => { Programa.ajustar-pagina(); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            BotonIcono { icono: @image-url("iconos/ancho.svg"); texto: "Ajustar al ancho"; pulsado => { Programa.ajustar-ancho(); } }
+        }
+    }
+}
+
+export component TiraPaginas inherits Rectangle {
+    background: Palette.alternate-background;
+    lista := ListView {
+        for m in Programa.paginas : Rectangle {
+            property <bool> actual: m.numero == Programa.pagina;
+            // El alto fijo hace que la lista solo cree lo que se ve.
+            height: 172px;
+            init => { Programa.pedir-miniatura(m.numero); }
+            property <int> numero: m.numero;
+            changed numero => { Programa.pedir-miniatura(self.numero); }
+
+            marco := Rectangle {
+                property <length> hueco: 132px;
+                property <float> proporcion: max(m.proporcion, 0.1);
+                y: 8px;
+                height: self.proporcion > 1.3 ? self.hueco : 102px * self.proporcion;
+                width: self.height / self.proporcion;
+                background: white;
+                border-width: parent.actual ? 3px : 1px;
+                border-color: parent.actual ? Palette.accent-background : Palette.border;
+                if m.lista : Image {
+                    x: marco.border-width;
+                    y: marco.border-width;
+                    width: parent.width - 2 * marco.border-width;
+                    height: parent.height - 2 * marco.border-width;
+                    source: m.imagen;
+                    accessible-role: none;
+                }
+                if m.estado == 4 : Spinner { width: 28px; height: 28px; indeterminate: true; }
+            }
+            HorizontalLayout {
+                y: 146px;
+                height: 18px;
+                alignment: center;
+                spacing: 5px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 9px;
+                        height: 9px;
+                        border-radius: 4.5px;
+                        border-width: 1px;
+                        border-color: m.estado == 0 || m.estado == 4 ? Palette.border : transparent;
+                        background: m.estado == 1 ? #2e8b57 : m.estado == 2 ? #1f6fd0 : m.estado == 3 ? #c0392b : transparent;
+                    }
+                }
+                Text {
+                    text: m.numero;
+                    font-weight: self.actual ? 700 : 400;
+                    color: Palette.foreground;
+                    property <bool> actual: m.numero == Programa.pagina;
+                }
+            }
+            TouchArea {
+                clicked => { Programa.ir-a-pagina(m.numero); }
+            }
+            accessible-role: button;
+            accessible-label: "Página \{m.numero}" + (m.estado == 1 ? ", reconocida" : m.estado == 2 ? ", corregida" : m.estado == 3 ? ", con error" : "");
+            accessible-action-default => { Programa.ir-a-pagina(m.numero); }
+        }
+    }
+    property <int> pagina: Programa.pagina;
+    changed pagina => {
+        lista.ensure-row-visible(self.pagina - 1, ScrollBehavior.instant);
+    }
+}

@@ -1,7 +1,7 @@
 //! Programa de consola del núcleo.
 
-mod exportar;
 mod campos;
+mod exportar;
 mod preparar;
 
 use ce_aprendizaje::Perfil;
