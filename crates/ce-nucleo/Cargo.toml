@@ -1,0 +1,17 @@
+[package]
+name = "ce-nucleo"
+description = "Núcleo: de un PDF a un documento estructurado"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+ce-modelo.workspace = true
+ce-pdf.workspace = true
+ce-ocr.workspace = true
+ce-estructura.workspace = true
+ce-aprendizaje.workspace = true
+image.workspace = true
+thiserror.workspace = true

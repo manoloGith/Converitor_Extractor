@@ -1,0 +1,23 @@
+[package]
+name = "ce-cli"
+description = "Programa de consola del núcleo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+ce-modelo.workspace = true
+ce-nucleo.workspace = true
+ce-aprendizaje.workspace = true
+clap = { version = "4", features = ["derive"] }
+flate2 = "1"
+sha2 = "0.10"
+tar = "0.4"
+ureq = { version = "3", features = ["platform-verifier"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+
+[[bin]]
+name = "converitor"
+path = "src/main.rs"

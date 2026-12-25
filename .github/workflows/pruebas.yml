@@ -1,0 +1,51 @@
+name: Pruebas
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pruebas:
+    strategy:
+      fail-fast: false
+      matrix:
+        sistema: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.sistema }}
+    timeout-minutes: 60
+    env:
+      CE_RUNTIME: ${{ github.workspace }}/runtime
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ matrix.sistema }}-${{ hashFiles('Cargo.lock') }}
+      - uses: actions/cache@v6
+        with:
+          path: runtime
+          key: runtime-${{ matrix.sistema }}-${{ hashFiles('crates/ce-cli/src/preparar.rs') }}
+      - name: Compilar
+        run: cargo build --release --locked --all-targets
+      - name: Pruebas rápidas
+        run: cargo test --release --locked
+      - name: Descargar bibliotecas y modelos
+        run: cargo run --release --locked -p ce-cli -- --runtime runtime preparar
+      - name: Pruebas con PDF
+        run: cargo test --release --locked -p ce-nucleo --test pdf_de_prueba -- --ignored --test-threads 1
+      - name: Guardar el programa de Windows
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: converitor-windows
+          path: target/release/converitor.exe

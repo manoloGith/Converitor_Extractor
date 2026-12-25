@@ -1,0 +1,115 @@
+use super::*;
+use ce_modelo::{Alineacion, Enderezado, Linea, Pagina, Rect, VERSION_FORMATO};
+
+fn bloque(id: &str, tipo: TipoBloque, texto: &str, y: f32, alto: f32) -> Bloque {
+    let caja = Rect { x: 50.0, y, ancho: 6.0 * texto.len() as f32, alto };
+    let palabras = texto
+        .split(' ')
+        .map(|t| Palabra { texto: t.into(), caja, confianza: 0.9, estilo: None, texto_ocr: None })
+        .collect();
+    Bloque {
+        id: id.into(), tipo, tipo_detectado: None, caja, confianza: 0.9, nivel: None,
+        alineacion: Alineacion::Izquierda, lineas: vec![Linea { caja, palabras }],
+        tabla: None, archivo_imagen: None,
+    }
+}
+
+fn documento(bloques: Vec<Bloque>) -> Documento {
+    let pagina = Pagina {
+        numero: 1, ancho: 595.0, alto: 842.0, origen: OrigenTexto::Ocr,
+        enderezado: Enderezado::default(), columnas: 1, bloques, error: None,
+    };
+    Documento { version_formato: VERSION_FORMATO, archivo: "a.pdf".into(), idioma: "es".into(), paginas: vec![pagina] }
+}
+
+fn parrafo(texto: &str) -> Documento {
+    documento(vec![bloque("p1-b1", TipoBloque::Parrafo, texto, 300.0, 12.0)])
+}
+
+#[test]
+fn recuerda_una_palabra_y_conserva_los_signos() {
+    let mut p = Perfil::default();
+    let r = p.aprender(&parrafo("La Ecologia, hoy"), &parrafo("La Ecología, hoy"));
+    assert_eq!(r, Aprendido { palabras: 1, tipos: 0 });
+    let mut doc = parrafo("una (Ecologia) nueva");
+    p.aplicar(&mut doc);
+    assert_eq!(doc.texto(), "una (Ecología) nueva");
+    let cambiada = doc.paginas[0].bloques[0].palabras().nth(1).unwrap();
+    assert_eq!(cambiada.texto_ocr.as_deref(), Some("(Ecologia)"));
+}
+
+#[test]
+fn la_base_corrige_palabras_que_nadie_ha_corregido() {
+    let p = Perfil::con_base();
+    assert_eq!(p.corregir("gobiemo", 0.9).as_deref(), Some("gobierno"));
+    assert_eq!(p.corregir("Gobiemo.", 0.9).as_deref(), Some("Gobierno."));
+    assert_eq!(p.corregir("caracterIsticas", 0.9).as_deref(), Some("características"));
+    for bien in ["extremo", "Administracion", "Yáñez", "casa", "RESOLUCION"] {
+        assert_eq!(p.corregir(bien, 0.95), None, "{bien}");
+    }
+}
+
+#[test]
+fn el_usuario_le_ensena_una_confusion_nueva() {
+    let mut p = Perfil::con_base();
+    let corrige = |p: &Perfil| p.corregir("wesa", 0.95);
+    assert_eq!(corrige(&p), None);
+    for (leida, correcta) in [("wano", "mano"), ("wadre", "madre"), ("wayor", "mayor"), ("wundo", "mundo")] {
+        p.aprender_palabra(leida, correcta, 0.95);
+    }
+    assert_eq!(corrige(&p).as_deref(), Some("mesa"));
+}
+
+#[test]
+fn nunca_cambia_cifras_ni_palabras_que_existen() {
+    let mut p = Perfil::default();
+    assert!(!p.aprender_palabra("8028", "28028", 0.9));
+    assert_eq!(p.corregir("8028", 0.5), None);
+    p.observar(["casa"]);
+    p.aprender_palabra("casa", "caza", 0.9);
+    assert_eq!(p.corregir("casa", 0.5), None);
+}
+
+#[test]
+fn deshacer_una_correccion_la_desactiva() {
+    let mut p = Perfil::default();
+    p.aprender_palabra("Yanez", "Yáñez", 0.9);
+    let mut leido = parrafo("señor Yanez aquí");
+    p.aplicar(&mut leido);
+    assert_eq!(leido.texto(), "señor Yáñez aquí");
+    p.aprender(&leido, &parrafo("señor Yanez aquí"));
+    assert_eq!(p.corregir("Yanez", 0.5), None);
+}
+
+#[test]
+fn aprende_el_tipo_de_bloques_parecidos() {
+    let pagina = |t1, texto: &str| {
+        documento(vec![
+            bloque("p1-b1", t1, texto, 100.0, 12.0),
+            bloque("p1-b2", TipoBloque::Parrafo, "Un párrafo normal con su punto final y más texto que ocupa la línea.", 400.0, 12.0),
+        ])
+    };
+    let mut p = Perfil::default();
+    let r = p.aprender(&pagina(TipoBloque::Parrafo, "CLÁUSULA PRIMERA"), &pagina(TipoBloque::Titulo, "CLÁUSULA PRIMERA"));
+    assert_eq!(r.tipos, 1);
+    let mut otra = pagina(TipoBloque::Parrafo, "CLÁUSULA SEGUNDA");
+    assert!(p.aplicar(&mut otra));
+    let b = &otra.paginas[0].bloques;
+    assert_eq!((b[0].tipo, b[0].tipo_detectado), (TipoBloque::Titulo, Some(TipoBloque::Parrafo)));
+    assert_eq!(b[1].tipo, TipoBloque::Parrafo);
+}
+
+#[test]
+fn sin_cambios_no_aprende_y_el_archivo_se_recupera() {
+    let mut p = Perfil::default();
+    p.aprender(&parrafo("texto sin revisar"), &parrafo("texto sin revisar"));
+    assert_eq!(p, Perfil::default());
+
+    p.aprender_palabra("Ecologia", "Ecología", 0.9);
+    let carpeta = std::env::temp_dir().join(format!("ce-perfil-{}", std::process::id()));
+    let ruta = carpeta.join("a.perfil.json");
+    assert_eq!(Perfil::cargar(&ruta).unwrap(), Perfil::con_base());
+    p.guardar(&ruta).unwrap();
+    assert_eq!(Perfil::cargar(&ruta).unwrap().corregir("Ecologia", 1.0).as_deref(), Some("Ecología"));
+    fs::remove_dir_all(carpeta).unwrap();
+}

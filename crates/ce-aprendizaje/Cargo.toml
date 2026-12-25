@@ -1,0 +1,13 @@
+[package]
+name = "ce-aprendizaje"
+description = "Aprendizaje local a partir de las correcciones del usuario"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+ce-modelo.workspace = true
+serde.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,14 @@
+[package]
+name = "ce-pdf"
+description = "Lectura de PDF con Pdfium: imagen de página, texto y zonas de imagen"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+ce-modelo.workspace = true
+image.workspace = true
+pdfium-render.workspace = true
+thiserror.workspace = true
