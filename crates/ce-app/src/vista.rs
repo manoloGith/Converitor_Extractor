@@ -2,7 +2,7 @@
 
 use crate::{BloqueVista, CeldaVista, Marco};
 use ce_edicion::{Sitio, texto_editable};
-use ce_modelo::{Alineacion, Bloque, Linea, Pagina, Palabra, Rect, TipoBloque, Tramo, tramos_parrafo};
+use ce_modelo::{Alineacion, Bloque, Linea, Pagina, Palabra, Rect, TipoBloque, TipoControl, Tramo, tramos_parrafo};
 use slint::{Image, ModelRc, Rgb8Pixel, SharedPixelBuffer, StyledText, VecModel};
 
 /// Mismo orden que `Estilo.tipos` en la interfaz.
@@ -26,6 +26,10 @@ pub const NOMBRES: [&str; 12] = [
 ];
 /// Color de los recuadros de campos, en `Estilo.color`.
 pub const TIPO_CAMPO: i32 = 100;
+/// Color de una zona de la que aún no se sabe qué es.
+pub const TIPO_ZONA: i32 = 101;
+/// El de las firmas.
+const FIRMA: i32 = 102;
 
 pub fn numero_de_tipo(t: TipoBloque) -> i32 {
     TIPOS.iter().position(|x| *x == t).unwrap_or(1) as i32
@@ -63,6 +67,12 @@ pub fn marcos(p: &Pagina, elegido: Option<&str>) -> Vec<Marco> {
 pub fn dudas(p: &Pagina) -> Vec<Marco> {
     let con_texto = p.bloques.iter().filter(|b| b.tipo != TipoBloque::Imagen);
     con_texto.flat_map(Bloque::palabras).filter(|w| w.es_dudosa()).map(|w| marco("", &w.caja, 0, "", false)).collect()
+}
+
+/// Firmas encontradas en la página.
+pub fn firmas(p: &Pagina) -> Vec<Marco> {
+    let firmas = p.controles.iter().filter(|c| c.tipo == TipoControl::Firma);
+    firmas.map(|c| marco("", &c.caja, FIRMA, "Firma", false)).collect()
 }
 
 /// Escapa los signos que en Markdown tienen significado.
@@ -123,6 +133,8 @@ fn con_dudas(tramos: &[Tramo], negrita: bool) -> StyledText {
 pub struct Eleccion {
     pub bloque: Option<String>,
     pub celda: Option<usize>,
+    /// La otra esquina, si hay varias celdas elegidas.
+    pub hasta: Option<usize>,
 }
 
 fn numero_de_alineacion(a: Alineacion) -> i32 {
@@ -136,7 +148,7 @@ fn numero_de_alineacion(a: Alineacion) -> i32 {
 pub fn bloque(b: &Bloque, eleccion: &Eleccion, ancho_panel: f32) -> BloqueVista {
     let tipo = numero_de_tipo(b.tipo);
     let elegido = eleccion.bloque.as_deref() == Some(&b.id);
-    let (celdas, alto_tabla) = celdas(b, eleccion.celda.filter(|_| elegido), ancho_panel - 45.0);
+    let (celdas, alto_tabla) = celdas(b, elegido.then_some(eleccion), ancho_panel - 45.0);
     let seguido = matches!(b.tipo, TipoBloque::Titulo | TipoBloque::Parrafo | TipoBloque::NotaPie | TipoBloque::Leyenda);
     BloqueVista {
         id: b.id.as_str().into(),
@@ -153,8 +165,9 @@ pub fn bloque(b: &Bloque, eleccion: &Eleccion, ancho_panel: f32) -> BloqueVista 
 }
 
 /// Coloca las celdas: anchos en proporción al original y altos según su texto.
-fn celdas(b: &Bloque, elegida: Option<usize>, ancho: f32) -> (Vec<CeldaVista>, f32) {
+fn celdas(b: &Bloque, eleccion: Option<&Eleccion>, ancho: f32) -> (Vec<CeldaVista>, f32) {
     let Some(t) = &b.tabla else { return (Vec::new(), 0.0) };
+    let marcadas = eleccion.map(|e| e.celdas(t)).unwrap_or_default();
     let total: f32 = t.anchos.iter().sum::<f32>().max(1.0);
     // A cada columna, el ancho de su palabra más larga; lo que sobra, en proporción a la original.
     let mut palabra = vec![1usize; t.anchos.len()];
@@ -206,7 +219,9 @@ fn celdas(b: &Bloque, elegida: Option<usize>, ancho: f32) -> (Vec<CeldaVista>, f
             alto: y(c.fila + c.filas_unidas) - y(c.fila),
             texto: texto.into(),
             vista: con_dudas(&por_renglones(&c.lineas), false),
-            elegida: elegida == Some(i),
+            // Con varias celdas elegidas no se escribe en ninguna.
+            elegida: marcadas == [i],
+            marcada: marcadas.contains(&i),
             alineacion: numero_de_alineacion(c.alineacion),
         })
         .collect();
@@ -218,7 +233,7 @@ pub fn plural(n: usize, uno: &str, varios: &str) -> String {
 }
 
 pub fn eleccion_de(s: &Sitio) -> Eleccion {
-    Eleccion { bloque: Some(s.bloque.clone()), celda: s.celda }
+    Eleccion { bloque: Some(s.bloque.clone()), celda: s.celda, hasta: None }
 }
 
 #[cfg(test)]

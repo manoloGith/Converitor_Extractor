@@ -169,8 +169,19 @@ fn construir(segmentos: &[Segmento]) -> Option<(Rect, Tabla)> {
     Some((Rect::desde_bordes(xs[0], ys[0], xs[columnas], ys[filas]), tabla))
 }
 
-/// Reparte las palabras entre las celdas de una tabla. Devuelve las que no caben en ninguna.
+/// Reparte las palabras entre las celdas y repasa las filas y columnas que quedan.
+/// Devuelve las que no caben en ninguna.
 pub(crate) fn rellenar(tabla: &mut Tabla, palabras: Vec<Palabra>) -> Vec<Palabra> {
+    let fuera = repartir(tabla, palabras);
+    separar_celdas(tabla);
+    separar_filas(tabla);
+    quitar_columnas_vacias(tabla);
+    fuera
+}
+
+/// Reparte las palabras entre las celdas sin cambiar ninguna línea de la tabla.
+/// Devuelve las que no caben en ninguna.
+pub fn repartir(tabla: &mut Tabla, palabras: Vec<Palabra>) -> Vec<Palabra> {
     let mut por_celda: Vec<Vec<Palabra>> = vec![Vec::new(); tabla.celdas.len()];
     let mut fuera = Vec::new();
     for p in palabras.into_iter().flat_map(|p| partir_por_bordes(p, &tabla.celdas)) {
@@ -183,9 +194,6 @@ pub(crate) fn rellenar(tabla: &mut Tabla, palabras: Vec<Palabra>) -> Vec<Palabra
         celda.lineas = agrupar_en_lineas(ps);
         celda.alineacion = alineacion(&celda.lineas, &celda.caja);
     }
-    separar_celdas(tabla);
-    separar_filas(tabla);
-    quitar_columnas_vacias(tabla);
     fuera
 }
 

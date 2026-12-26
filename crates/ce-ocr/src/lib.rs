@@ -2,12 +2,16 @@
 //!
 //! El resto del proyecto solo conoce el rasgo [`MotorOcr`], de modo que se
 //! puede cambiar el motor sin tocar nada más. [`MotorPaddle`] es el motor
-//! incluido: usa los modelos PP-OCRv6 pequeños con ONNX Runtime.
+//! incluido: usa los modelos PP-OCRv6 pequeños con ONNX Runtime. Los renglones que no
+//! lee con seguridad los repasa otro modelo pequeño que conoce la letra manuscrita.
+
+pub mod manuscrita;
 
 mod lector;
 
 use ce_modelo::{Lectura, Linea, Palabra, Rect};
 use image::RgbImage;
+use manuscrita::{LectorManuscrito, elegir};
 use oar_ocr::core::config::OrtSessionConfig;
 use oar_ocr::core::inference::set_ort_environment;
 use oar_ocr::oarocr::{EdgeProcessor, TextCroppingProcessor};
@@ -16,7 +20,7 @@ use oar_ocr::processors::{BoundingBox, LimitType, quad_box_order};
 use oar_ocr::utils::read_character_dict;
 use lector::{Lector, Marca, Renglon};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ErrorOcr {
@@ -60,6 +64,9 @@ pub fn nombre_onnxruntime() -> &'static str {
     }
 }
 
+/// El entorno de ONNX Runtime, para los modelos que no pasan por oar-ocr.
+static ENTORNO: OnceLock<ort::environment::Environment> = OnceLock::new();
+
 /// Carga ONNX Runtime de una carpeta. Hay que llamarla antes de crear modelos.
 pub fn iniciar(carpeta: &Path) -> Result<(), ErrorOcr> {
     static INICIADO: Mutex<bool> = Mutex::new(false);
@@ -70,6 +77,7 @@ pub fn iniciar(carpeta: &Path) -> Result<(), ErrorOcr> {
         let creador = ort::init_from(&ruta).map_err(|e| error(&e))?;
         // Todo es local: tampoco se envían datos de uso.
         let entorno = creador.with_telemetry(false).build().map_err(|e| error(&e))?;
+        let _ = ENTORNO.set(entorno.clone());
         set_ort_environment(entorno).map_err(|e| error(&e))?;
         *iniciado = true;
     }
@@ -91,11 +99,15 @@ pub struct MotorPaddle {
     detector: TextDetectionPredictor,
     lector: Lector,
     orientacion: DocumentOrientationPredictor,
+    manuscrito: Option<LectorManuscrito>,
 }
 
 impl MotorPaddle {
     /// Carga los modelos de `carpeta` y usa como mucho `hilos` hilos.
-    pub fn nuevo(carpeta: &Path, hilos: usize) -> Result<Self, ErrorOcr> {
+    ///
+    /// Con `repasar`, los renglones dudosos se leen otra vez con el modelo de letra
+    /// manuscrita, si está en la carpeta. Gasta unos 65 MB más de memoria.
+    pub fn nuevo(carpeta: &Path, hilos: usize, repasar: bool) -> Result<Self, ErrorOcr> {
         let modelo = |nombre: &str| exigir(carpeta.join(nombre));
         let (det, rec) = (modelo("pp-ocrv6_small_det.onnx")?, modelo("pp-ocrv6_small_rec.onnx")?);
         let letras = read_character_dict(&modelo("ppocrv6_dict.txt")?).map_err(error_carga)?;
@@ -117,7 +129,28 @@ impl MotorPaddle {
             .with_ort_config(sesion(hilos))
             .build(modelo("pp-lcnet_x1_0_doc_ori.onnx")?)
             .map_err(error_carga)?;
-        Ok(Self { detector, lector, orientacion })
+        let manuscrito = if repasar { LectorManuscrito::nuevo(carpeta.join(manuscrita::MODELO), hilos) } else { None };
+        Ok(Self { detector, lector, orientacion, manuscrito })
+    }
+
+    /// Vuelve a leer un renglón dudoso. `None` si no mejora.
+    fn releer(&self, imagen: &RgbImage, contorno: &BoundingBox, marcas: &[Marca]) -> Result<Option<Linea>, ErrorOcr> {
+        let Some(lector) = &self.manuscrito else { return Ok(None) };
+        let texto: String = marcas.iter().map(|m| m.letra).collect();
+        let confianza = marcas.iter().map(|m| m.confianza).sum::<f32>() / marcas.len().max(1) as f32;
+        if confianza >= manuscrita::DUDOSO {
+            return Ok(None);
+        }
+        let Some(nueva) = elegir(&texto, confianza, lector.leer(imagen, &esquinas(contorno))?) else { return Ok(None) };
+        let (x0, y0, x1, y1) = contorno.aabb();
+        let letra = |(letra, b): (char, &(f32, f32))| Letra {
+            letra,
+            x0: x0 + b.0 * (x1 - x0),
+            x1: x0 + b.1 * (x1 - x0),
+            confianza: nueva.confianza,
+        };
+        let letras: Vec<Letra> = nueva.texto.chars().zip(&nueva.bordes).map(letra).collect();
+        Ok(en_palabras(&letras, Rect::desde_bordes(x0, y0, x1, y1), contorno, |_, _, _| (0.0, Vec::new())))
     }
 }
 
@@ -134,7 +167,11 @@ impl MotorOcr for MotorPaddle {
         // Se pide la seguridad de cada letra: con la media del renglón, una palabra mal
         // leída pasa inadvertida entre las demás.
         let renglones = self.lector.leer(&recortes)?;
-        Ok(cajas.iter().zip(&renglones).filter_map(|(c, r)| a_linea(c, r)).collect())
+        let mut lineas = Vec::with_capacity(cajas.len());
+        for (caja, renglon) in cajas.iter().zip(&renglones) {
+            lineas.extend(self.releer(imagen, caja, &renglon.marcas)?.or_else(|| a_linea(caja, renglon)));
+        }
+        Ok(lineas)
     }
 
     fn cuartos_para_enderezar(&self, imagen: &RgbImage) -> Result<u8, ErrorOcr> {
@@ -188,9 +225,16 @@ fn a_letras(renglon: &Renglon, caja: Rect) -> Vec<Letra> {
 fn a_linea(contorno: &BoundingBox, renglon: &Renglon) -> Option<Linea> {
     let (x0, y0, x1, y1) = contorno.aabb();
     let caja = Rect::desde_bordes(x0, y0, x1, y1);
-    let mut palabras = separar_palabras(&a_letras(renglon, caja), caja, |a, b, leida| renglon.dudas(a, b, leida));
-    let esquinas: Vec<_> = contorno.points.iter().map(|p| (p.x, p.y)).collect();
-    if let Some((pendiente, alto)) = inclinacion(&esquinas) {
+    en_palabras(&a_letras(renglon, caja), caja, contorno, |a, b, leida| renglon.dudas(a, b, leida))
+}
+
+fn esquinas(contorno: &BoundingBox) -> Vec<(f32, f32)> {
+    contorno.points.iter().map(|p| (p.x, p.y)).collect()
+}
+
+fn en_palabras(letras: &[Letra], caja: Rect, contorno: &BoundingBox, dudas: impl Fn(usize, usize, &str) -> (f32, Vec<(String, f32)>)) -> Option<Linea> {
+    let mut palabras = separar_palabras(letras, caja, dudas);
+    if let Some((pendiente, alto)) = inclinacion(&esquinas(contorno)) {
         for p in &mut palabras {
             let y = caja.centro().1 + pendiente * (p.caja.centro().0 - caja.centro().0);
             p.caja = Rect { y: y - alto / 2.0, alto, ..p.caja };

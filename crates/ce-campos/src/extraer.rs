@@ -1,7 +1,7 @@
 //! Aplica una plantilla a un documento y lee cada campo.
 
 use crate::alinear::{Ajuste, Movimiento, ajustar, claves};
-use crate::plantilla::{PARECIDO_MINIMO, casilla_en, etiqueta_de_casilla, nombre_de, renglon_debajo, siguiente};
+use crate::plantilla::{PARECIDO_MINIMO, casilla_en, etiqueta_de_casilla, firma_en, nombre_de, renglon_debajo, siguiente};
 use crate::texto::{Ficha, buscar_frase, fichas, fichas_de, mismo_renglon, renglones, se_parecen, unir};
 use crate::{Campo, Plantilla, TipoCampo};
 use ce_modelo::{CONFIANZA_DUDOSA, Bloque, Control, Documento, Linea, OrigenTexto, Pagina, Rect, TipoControl};
@@ -72,6 +72,9 @@ impl Registro {
 
 /// Confianza por debajo de la cual se pide revisar si una casilla está marcada.
 const CASILLA_SEGURA: f32 = 0.85;
+
+/// Por debajo, una firma se confunde a veces con un sello o un dibujo.
+const FIRMA_CLARA: f32 = 0.7;
 
 /// Función que vuelve a leer con más detalle una zona de la página.
 type Relector<'a> = dyn FnMut(&Pagina, Rect) -> Option<Vec<Linea>> + 'a;
@@ -146,6 +149,47 @@ fn leer_control(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Option<Valo
     Some(interpretar(campo, pagina.numero, &[&ficha]))
 }
 
+/// Lee un recuadro que abarca varias casillas redondas: vale el texto de la marcada.
+fn leer_opciones(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Option<Valor> {
+    let impresa = |c: &&Control| c.tipo == TipoControl::Opcion && c.nombre.is_empty() && campo.zona.contiene(c.caja.centro());
+    let mut opciones: Vec<&Control> = pagina.controles.iter().filter(impresa).collect();
+    if opciones.len() < 2 {
+        return None;
+    }
+    opciones.sort_by(|a, b| a.caja.x.total_cmp(&b.caja.x));
+    // Un número por columnas, como el de un DNI: cada una tiene las cifras del 0 al 9.
+    let repetidas = opciones.iter().enumerate().any(|(i, c)| !c.valor.is_empty() && opciones[..i].iter().any(|o| o.valor == c.valor));
+    let marcadas: Vec<&Control> = opciones.iter().copied().filter(|c| c.marcado).collect();
+    if marcadas.is_empty() {
+        return Some(vacio(campo, pagina.numero, campo.zona, "no hay ninguna opción marcada"));
+    }
+    let texto = |c: &Control| match c.valor.as_str() {
+        "" => etiqueta_de_casilla(pagina, fichas, &c.caja).map_or_else(|| "Sí".into(), |e| nombre_de(&e.texto)),
+        letra => letra.to_string(),
+    };
+    let textos: Vec<String> = marcadas.iter().map(|c| texto(c)).collect();
+    let caja = Rect::envolver(marcadas.iter().map(|c| &c.caja)).unwrap_or(campo.zona);
+    let confianza = opciones.iter().map(|c| c.confianza).fold(1.0, f32::min);
+    let ficha = Ficha {
+        clave: String::new(),
+        texto: textos.join(if repetidas { "" } else { ", " }),
+        caja,
+        confianza,
+        grupo: 0,
+        en_celda: false,
+        fija: false,
+    };
+    let mut valor = interpretar(campo, pagina.numero, &[&ficha]);
+    if marcadas.len() > 1 && !repetidas {
+        valor.estado = Estado::Dudoso;
+        valor.motivo = Some("hay varias opciones marcadas".into());
+    } else if confianza < CASILLA_SEGURA {
+        valor.estado = Estado::Dudoso;
+        valor.motivo = Some("no se ve bien cuál está marcada".into());
+    }
+    Some(valor)
+}
+
 fn valor_marcado(campo: &Campo, pagina: u32, c: &Control) -> Valor {
     let texto = if c.marcado { "Sí" } else { "No" };
     let seguro = c.confianza >= CASILLA_SEGURA;
@@ -171,6 +215,30 @@ fn leer_casilla(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Valor {
     valor
 }
 
+/// Dice si hay una firma en el recuadro.
+fn leer_firma(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Valor {
+    let si_o_no = |texto: &str, confianza, caja, motivo: Option<&str>| Valor {
+        texto: texto.into(),
+        valor: texto.into(),
+        confianza,
+        estado: if motivo.is_some() { Estado::Dudoso } else { Estado::Correcto },
+        motivo: motivo.map(Into::into),
+        ..vacio(campo, pagina.numero, caja, "")
+    };
+    if let Some(c) = firma_en(pagina, &campo.zona) {
+        return si_o_no("Sí", c.confianza, c.caja, (c.confianza < FIRMA_CLARA).then_some("no es seguro que sea una firma"));
+    }
+    let garabato = fichas.iter().any(|f| dentro(&f.caja, &campo.zona) && f.confianza < CONFIANZA_DUDOSA);
+    let motivo = if garabato {
+        Some("hay algo escrito, pero no parece una firma")
+    } else if campo.obligatorio {
+        Some("falta la firma")
+    } else {
+        None
+    };
+    si_o_no("No", if garabato { 0.5 } else { CONFIANZA_DUDOSA }, campo.zona, motivo)
+}
+
 /// Lee un campo cuya zona y etiqueta ya están colocadas en esta página.
 pub(crate) fn leer_en(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Valor {
     if let Some(valor) = leer_control(pagina, fichas, campo) {
@@ -179,8 +247,14 @@ pub(crate) fn leer_en(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Valor
     if campo.tipo == TipoCampo::Casilla {
         return leer_casilla(pagina, fichas, campo);
     }
+    if campo.tipo == TipoCampo::Firma {
+        return leer_firma(pagina, fichas, campo);
+    }
     if campo.tipo == TipoCampo::Tabla {
         return leer_tabla(pagina, fichas, campo);
+    }
+    if let Some(valor) = leer_opciones(pagina, fichas, campo) {
+        return valor;
     }
     let etiqueta = campo.etiqueta.as_ref().filter(|e| e.dentro);
     let quitar = |v: &mut Vec<&Ficha>| {
@@ -523,7 +597,7 @@ impl Plantilla {
                     return vacio(campo, campo.pagina, campo.zona, "el documento no tiene esa página");
                 };
                 let mut valor = leer_en(s.pareja.pagina, &s.pareja.fichas, &s.campo);
-                let releible = campo.tipo != TipoCampo::Casilla && controles_de(s.pareja.pagina, campo).is_empty();
+                let releible = !matches!(campo.tipo, TipoCampo::Casilla | TipoCampo::Firma) && controles_de(s.pareja.pagina, campo).is_empty();
                 if releible
                     && valor.estado != Estado::Correcto
                     && s.pareja.pagina.error.is_none()

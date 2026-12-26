@@ -77,8 +77,9 @@ component TablaVista inherits Rectangle {
         y: c.y;
         width: c.ancho * root.width + 1px;
         height: c.alto + 1px;
-        border-width: c.elegida ? 2px : 1px;
-        border-color: c.elegida ? Palette.accent-background : Palette.border;
+        border-width: c.marcada ? 2px : 1px;
+        border-color: c.marcada ? Palette.accent-background : Palette.border;
+        background: c.marcada && !c.elegida ? Palette.accent-background.with-alpha(0.15) : transparent;
         clip: true;
         TextoEditable {
             x: 4px;
@@ -95,7 +96,15 @@ component TablaVista inherits Rectangle {
         }
         // Encima del texto, que si no se queda con los clics.
         if !c.elegida : TouchArea {
+            property <bool> con-mayusculas;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down { self.con-mayusculas = e.modifiers.shift; }
+            }
             clicked => {
+                if self.con-mayusculas {
+                    Programa.extender-celda(root.bloque.id, c.indice);
+                    return;
+                }
                 Programa.enfocar-texto = true;
                 Programa.elegir-celda(root.bloque.id, c.indice);
             }

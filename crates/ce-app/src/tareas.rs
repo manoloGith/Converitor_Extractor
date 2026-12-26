@@ -4,8 +4,8 @@
 
 use ce_campos::{Plantilla, Registro};
 use crate::exportar::{Formato, Lote, exportar};
-use ce_modelo::{Bloque, Documento, Enderezado, Linea, Pagina, Rect, TipoBloque};
-use ce_nucleo::{Aprendido, Config, ErrorNucleo, Nucleo, Opciones, PaginaPreparada};
+use ce_modelo::{Documento, Enderezado, Linea, Pagina, Rect, Tabla, TipoBloque};
+use ce_nucleo::{Aprendido, ClaseZona, Config, ErrorNucleo, Nucleo, Opciones, PaginaPreparada, ZonaLeida};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -37,15 +37,29 @@ pub struct Zona {
     pub pagina: u32,
     pub giro: Enderezado,
     pub caja: Rect,
-    pub tipo: TipoBloque,
+    pub clase: ClaseZona,
     /// Bloque que se sustituye. Vacío si es nuevo.
     pub bloque: Option<String>,
+}
+
+/// Tabla de la que hay que leer algo.
+#[derive(Debug, Clone)]
+pub struct SitioTabla {
+    pub apertura: u64,
+    pub origen: Origen,
+    pub pagina: u32,
+    pub giro: Enderezado,
+    pub bloque: String,
 }
 
 pub enum Tarea {
     Configurar(Config),
     Reconocer { apertura: u64, origen: Origen, paginas: Vec<u32> },
     LeerZona { apertura: u64, origen: Origen, zona: Zona },
+    /// Lee unas celdas sueltas, que una línea nueva acaba de dividir.
+    LeerCeldas { sitio: SitioTabla, cajas: Vec<Rect> },
+    /// Lee una tabla entera sin cambiar sus líneas.
+    LeerTabla { sitio: SitioTabla, caja: Rect, tabla: Box<Tabla> },
     /// Saca los campos y vuelve a mirar en la imagen los vacíos y los dudosos.
     Campos { apertura: u64, turno: u64, origen: Origen, datos: Box<(Documento, Plantilla)> },
     Exportar { origen: Origen, doc: Box<Documento>, destino: PathBuf, formato: Formato, resaltar: bool },
@@ -57,7 +71,9 @@ pub enum Aviso {
     EnPagina { apertura: u64, numero: u32, hechas: usize, total: usize },
     Pagina { apertura: u64, pagina: Box<Pagina> },
     ReconocidoTodo { apertura: u64, cancelado: bool },
-    Zona { apertura: u64, zona: Zona, bloque: Box<Bloque> },
+    Zona { apertura: u64, zona: Zona, leida: Box<ZonaLeida> },
+    Celdas { sitio: SitioTabla, leidas: Vec<(Rect, Vec<Linea>)> },
+    TablaLeida { sitio: SitioTabla, tabla: Box<Tabla> },
     Campos { apertura: u64, turno: u64, registro: Box<Registro> },
     /// Con los avisos de la exportación, o el motivo del fallo.
     Exportado { destino: PathBuf, hecho: Result<Vec<String>, String> },
@@ -140,7 +156,7 @@ impl Taller {
     /// Lee las zonas que se hayan pedido durante un trabajo largo, para no hacer esperar a quien corrige.
     fn atender_zonas(&mut self) {
         while let Ok(t) = self.receptor.try_recv() {
-            if matches!(t, Tarea::LeerZona { .. }) { self.hacer(t) } else { self.cola.push_back(t) }
+            if matches!(t, Tarea::LeerZona { .. } | Tarea::LeerCeldas { .. } | Tarea::LeerTabla { .. }) { self.hacer(t) } else { self.cola.push_back(t) }
         }
     }
 
@@ -152,9 +168,17 @@ impl Taller {
                     Ok(())
                 }
                 Tarea::Reconocer { apertura, origen, paginas } => self.reconocer(apertura, &origen, &paginas),
-                Tarea::LeerZona { apertura, origen, zona } => self.leer_zona(&origen, &zona).map(|bloque| {
-                    (self.avisar)(Aviso::Zona { apertura, zona, bloque: Box::new(bloque) });
+                Tarea::LeerZona { apertura, origen, zona } => self.leer_zona(&origen, &zona).map(|leida| {
+                    (self.avisar)(Aviso::Zona { apertura, zona, leida: Box::new(leida) });
                 }),
+                Tarea::LeerCeldas { sitio, cajas } => self
+                    .preparar(&sitio.origen, sitio.pagina, sitio.giro)
+                    .and_then(|(n, p)| n.leer_celdas(p, &cajas))
+                    .map(|l| (self.avisar)(Aviso::Celdas { sitio, leidas: cajas.into_iter().zip(l).collect() })),
+                Tarea::LeerTabla { sitio, caja, tabla } => self
+                    .preparar(&sitio.origen, sitio.pagina, sitio.giro)
+                    .and_then(|(n, p)| n.releer_tabla(p, caja, &tabla))
+                    .map(|t| (self.avisar)(Aviso::TablaLeida { sitio, tabla: Box::new(t) })),
                 Tarea::Campos { apertura, turno, origen, datos } => {
                     let (doc, plantilla) = *datos;
                     let registro = plantilla.extraer_con(&doc, &mut |p, caja| self.releer(&origen, p, caja));
@@ -207,22 +231,25 @@ impl Taller {
 
     /// Vuelve a mirar una zona en la imagen, para los campos vacíos o dudosos.
     pub fn releer(&mut self, origen: &Origen, p: &Pagina, caja: Rect) -> Option<Vec<Linea>> {
-        let zona = Zona { pagina: p.numero, giro: p.enderezado, caja, tipo: TipoBloque::Parrafo, bloque: None };
-        Some(self.leer_zona(origen, &zona).ok()?.lineas)
+        let (nucleo, pagina) = self.preparar(origen, p.numero, p.enderezado).ok()?;
+        Some(nucleo.leer_zona(pagina, caja, TipoBloque::Parrafo).ok()?.lineas)
     }
 
-    fn leer_zona(&mut self, origen: &Origen, zona: &Zona) -> Result<Bloque, ErrorNucleo> {
-        let lista = self
-            .preparada
-            .as_ref()
-            .is_some_and(|(o, n, g, _)| o == origen && *n == zona.pagina && *g == zona.giro);
+    fn leer_zona(&mut self, origen: &Origen, zona: &Zona) -> Result<ZonaLeida, ErrorNucleo> {
+        let (nucleo, pagina) = self.preparar(origen, zona.pagina, zona.giro)?;
+        nucleo.leer_zona_como(pagina, zona.caja, zona.clase)
+    }
+
+    /// Dibuja la página, si no es la última que se dibujó.
+    fn preparar(&mut self, origen: &Origen, numero: u32, giro: Enderezado) -> Result<(&Nucleo, &PaginaPreparada), ErrorNucleo> {
+        let lista = self.preparada.as_ref().is_some_and(|(o, n, g, _)| o == origen && *n == numero && *g == giro);
         if !lista {
             self.preparada = None;
-            let p = self.nucleo()?.preparar_pagina(&origen.ruta, zona.pagina, zona.giro, &origen.opciones(vec![]))?;
-            self.preparada = Some((origen.clone(), zona.pagina, zona.giro, p));
+            let p = self.nucleo()?.preparar_pagina(&origen.ruta, numero, giro, &origen.opciones(vec![]))?;
+            self.preparada = Some((origen.clone(), numero, giro, p));
         }
         self.nucleo()?;
         let (Some(nucleo), Some((.., pagina))) = (&self.nucleo, &self.preparada) else { unreachable!("se acaban de crear") };
-        nucleo.leer_zona(pagina, zona.caja, zona.tipo)
+        Ok((nucleo, pagina))
     }
 }

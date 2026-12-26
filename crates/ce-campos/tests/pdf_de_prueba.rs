@@ -81,6 +81,24 @@ fn formulario_impreso_sin_plantilla() {
     }
 }
 
+/// Casillas redondas, hoja de respuestas y firmas.
+#[test]
+#[ignore = "necesita los modelos"]
+fn cuestionario_firmado() {
+    let (nucleo, opciones) = (nucleo(), Opciones::default());
+    for version in ["", "_escaneado", "_malo"] {
+        let ruta = pdf(&format!("firmado{version}"));
+        let doc = nucleo.analizar(&ruta, &opciones).unwrap();
+        let registro = nucleo.extraer_campos(&ruta, &doc, &[], false, &opciones).remove(0);
+        let valor = |nombre: &str| registro.campo(nombre).map(|c| c.valor.as_str());
+        let respuestas: Vec<_> = (1..=12).map(|i| valor(&format!("{i:02}")).unwrap_or("?")).collect();
+        assert_eq!(respuestas.concat(), "CADBBDACABDC", "en «{version}»");
+        assert_eq!(["Mañana", "Tarde", "Noche"].map(valor), [Some("No"), Some("Sí"), Some("No")], "en «{version}»");
+        assert_eq!(["Firma del visitante", "Firma del responsable"].map(valor), [Some("Sí"), Some("No")], "en «{version}»");
+        assert_eq!(registro.campos.len(), 17, "{:?}", registro.campos);
+    }
+}
+
 /// La plantilla se crea con el rellenable en blanco: sus campos y un recuadro a mano.
 #[test]
 #[ignore = "necesita los modelos"]

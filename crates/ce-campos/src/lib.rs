@@ -29,6 +29,7 @@
 
 mod alinear;
 mod comprobar;
+mod encaje;
 mod extraer;
 mod formulario;
 mod guardar;
@@ -39,6 +40,7 @@ mod tipos;
 
 pub use alinear::Ancla;
 pub use comprobar::{comprobar, comprobar_linea};
+pub use encaje::Encaje;
 pub use extraer::{Estado, Registro, Valor, leer};
 pub use formulario::{Formulario, detectar_formulario, extraer_automatico, extraer_formulario};
 pub use guardar::{a_csv, a_json, guardar};

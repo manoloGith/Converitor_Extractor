@@ -1,6 +1,6 @@
 import { Palette, ScrollView, ListView, ComboBox, Button, Spinner } from "std-widgets.slint";
 import { Programa, Marco, Estilo } from "tipos.slint";
-import { BotonIcono, Separador } from "controles.slint";
+import { BotonIcono, BotonHerramienta, Separador } from "controles.slint";
 
 component Recuadro inherits Rectangle {
     in property <Marco> marco;
@@ -97,10 +97,30 @@ export component VisorPagina inherits Rectangle {
                     height: 2px;
                     background: Estilo.duda;
                 }
+                for f in Programa.panel == 0 ? Programa.firmas-pagina : [] : Recuadro {
+                    marco: f;
+                    escala: Programa.escala;
+                }
                 for m in Programa.marcos : Recuadro {
                     marco: m;
                     escala: Programa.escala;
                     tenue: Programa.panel == 1;
+                }
+                for c in Programa.rejilla : Rectangle {
+                    x: c.x * Programa.escala * 1px;
+                    y: c.y * Programa.escala * 1px;
+                    width: c.ancho * Programa.escala * 1px + 1px;
+                    height: c.alto * Programa.escala * 1px + 1px;
+                    border-width: 1px;
+                    border-color: Estilo.color(3);
+                    background: c.elegido ? Estilo.color(3).with-alpha(0.3) : transparent;
+                }
+                if Programa.hay-guia && raton.has-hover : Rectangle {
+                    x: Programa.guia.x * Programa.escala * 1px - 1px;
+                    y: Programa.guia.y * Programa.escala * 1px - 1px;
+                    width: max(3px, Programa.guia.ancho * Programa.escala * 1px);
+                    height: max(3px, Programa.guia.alto * Programa.escala * 1px);
+                    background: Programa.guia.elegido ? Estilo.error : Estilo.color(100);
                 }
                 if Programa.hay-provisional : Recuadro {
                     marco: Programa.provisional;
@@ -153,6 +173,102 @@ export component VisorPagina inherits Rectangle {
     }
 }
 
+/// Qué hay en la zona o el bloque elegido, y las herramientas de las tablas.
+export component BarraZona inherits Rectangle {
+    height: 34px;
+    background: Palette.alternate-background;
+    in property <bool> ancha;
+    callback usada();
+    property <bool> con-zona: (Programa.hay-zona || Programa.hay-elegido) && Programa.pagina-reconocida;
+
+    // Al elegir otra cosa se vuelve a la herramienta normal.
+    property <bool> hay-tabla: Programa.hay-tabla;
+    changed hay-tabla => { if !self.hay-tabla { root.elegir(0); } }
+    function usar(n: int) {
+        root.elegir(n);
+        root.usada();
+    }
+    function elegir(n: int) {
+        Programa.herramienta = n;
+        Programa.herramienta-cambiada();
+    }
+
+    Rectangle { y: 0; height: 100%; background: Estilo.color(101).with-alpha(Programa.hay-zona ? 0.16 : 0); }
+    HorizontalLayout {
+        padding: 3px;
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 2px;
+        if root.ancha : Text { text: "Leer como: "; vertical-alignment: center; color: Palette.foreground; }
+        for b in [
+            { icono: @image-url("iconos/texto.svg"), nombre: "Texto", ayuda: "Texto con sus títulos, párrafos y listas", como: 0 },
+            { icono: @image-url("iconos/imagen.svg"), nombre: "Imagen", ayuda: "Imagen: se guarda como dibujo, no como texto", como: 14 },
+            { icono: @image-url("iconos/tabla.svg"), nombre: "Tabla", ayuda: "Tabla con filas y columnas", como: 13 },
+            { icono: @image-url("iconos/formulario.svg"), nombre: "Formulario", ayuda: "Formulario: busca sus campos y casillas", como: 1 },
+        ] : BotonHerramienta {
+            icono: b.icono;
+            nombre: b.nombre;
+            ayuda: b.ayuda;
+            con-nombre: root.ancha;
+            activo: root.con-zona;
+            pulsado => { Programa.leer-como(b.como); root.usada(); }
+        }
+        ContextMenuArea {
+            enabled: false;
+            width: otro.width;
+            Menu {
+                for t in [0, 1, 2, 5, 6, 7, 8, 9, 10, 11] : MenuItem {
+                    title: Estilo.tipos[t];
+                    activated => { Programa.leer-como(10 + t); root.usada(); }
+                }
+            }
+            otro := BotonHerramienta {
+                icono: @image-url("iconos/otro.svg");
+                nombre: "Otro…";
+                ayuda: "Otro tipo: título, lista, leyenda, encabezado, sello…";
+                con-nombre: root.ancha;
+                activo: root.con-zona;
+                pulsado => { parent.show({ x: 0px, y: self.height }); }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        for h in [
+            { icono: @image-url("iconos/celdas.svg"), nombre: "Elegir celdas", ayuda: "Elegir celdas y mover líneas: arrastra sobre las celdas o sobre una línea", n: 0 },
+            { icono: @image-url("iconos/linea-fila.svg"), nombre: "Línea entre filas", ayuda: "Dibujar una línea entre filas: un clic la hace entera; arrastrando, solo ese tramo", n: 1 },
+            { icono: @image-url("iconos/linea-columna.svg"), nombre: "Línea entre columnas", ayuda: "Dibujar una línea entre columnas: un clic la hace entera; arrastrando, solo ese tramo", n: 2 },
+            { icono: @image-url("iconos/quitar-linea.svg"), nombre: "Quitar línea", ayuda: "Quitar una línea entera: pulsa sobre ella", n: 3 },
+        ] : BotonHerramienta {
+            icono: h.icono;
+            nombre: h.nombre;
+            ayuda: h.ayuda;
+            activo: Programa.hay-tabla;
+            marcado: Programa.hay-tabla && Programa.herramienta == h.n;
+            pulsado => { root.usar(h.n); }
+        }
+        BotonHerramienta {
+            icono: @image-url("iconos/combinar.svg");
+            nombre: "Combinar celdas";
+            ayuda: "Combinar las celdas elegidas";
+            activo: Programa.hay-tabla && Programa.varias-celdas;
+            pulsado => { Programa.combinar-celdas(); root.usada(); }
+        }
+        BotonHerramienta {
+            icono: @image-url("iconos/separar.svg");
+            nombre: "Separar celda";
+            ayuda: "Separar una celda combinada";
+            activo: Programa.hay-tabla && Programa.celda-elegida && !Programa.varias-celdas;
+            pulsado => { Programa.separar-celda(); root.usada(); }
+        }
+        BotonHerramienta {
+            icono: @image-url("iconos/releer.svg");
+            nombre: "Volver a leer la tabla";
+            ayuda: "Volver a leer la tabla con estas líneas";
+            activo: Programa.hay-tabla;
+            pulsado => { Programa.releer-tabla(); root.usada(); }
+        }
+    }
+}
+
 export component BarraPagina inherits Rectangle {
     height: 36px;
     background: Palette.alternate-background;
@@ -170,20 +286,12 @@ export component BarraPagina inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 Button {
-                    text: Programa.dibujar ? "Dibujar" : "Dibujar zona";
+                    text: "Dibujar zona";
                     icon: @image-url("iconos/dibujar.svg");
                     colorize-icon: true;
                     checkable: true;
                     checked <=> Programa.dibujar;
                     enabled: Programa.pagina-reconocida && !Programa.ocupado;
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                if Programa.dibujar : ComboBox {
-                    width: 130px;
-                    model: Estilo.tipos;
-                    current-index <=> Programa.tipo-nuevo;
                 }
             }
         }

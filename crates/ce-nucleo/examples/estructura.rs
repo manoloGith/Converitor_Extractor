@@ -51,7 +51,7 @@ impl Guardados {
     }
 
     fn motor(&self) -> &MotorPaddle {
-        self.motor.get_or_init(|| MotorPaddle::nuevo(&self.modelos, 1).expect("modelos de OCR"))
+        self.motor.get_or_init(|| MotorPaddle::nuevo(&self.modelos, 1, false).expect("modelos de OCR"))
     }
 }
 

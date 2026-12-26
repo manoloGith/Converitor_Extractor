@@ -32,7 +32,9 @@ export struct CeldaVista {
     alto: length,
     texto: string,
     vista: styled-text,
+    /// Es la única elegida y se puede escribir en ella.
     elegida: bool,
+    marcada: bool,
     alineacion: int,
 }
 
@@ -124,11 +126,22 @@ export global Programa {
     in property <float> escala: 1;
     in property <[Marco]> marcos;
     in property <[Marco]> dudas-pagina;
+    in property <[Marco]> firmas-pagina;
     in property <Marco> provisional;
     in property <bool> hay-provisional;
     in property <int> cursor;
     in-out property <bool> dibujar;
-    in-out property <int> tipo-nuevo: 1;
+    /// Hay una zona dibujada de la que falta decir qué es.
+    in property <bool> hay-zona;
+    /// Celdas de la tabla elegida.
+    in property <[Marco]> rejilla;
+    in property <bool> hay-tabla;
+    in property <bool> varias-celdas;
+    /// Línea que se está dibujando, moviendo o a punto de quitar («elegido»).
+    in property <Marco> guia;
+    in property <bool> hay-guia;
+    /// 0 elegir celdas y mover líneas, 1 línea entre filas, 2 entre columnas, 3 quitar líneas.
+    in-out property <int> herramienta;
     in property <bool> puede-deshacer;
     in property <bool> puede-rehacer;
     in-out property <length> ancho-visor;
@@ -207,6 +220,13 @@ export global Programa {
     callback borrar-elegido();
     callback mover-orden(int);
     callback cambiar-tabla(int);
+    /// 0 texto, 1 formulario; desde 10, el tipo de bloque de `Estilo.tipos`.
+    callback leer-como(int);
+    callback herramienta-cambiada();
+    callback extender-celda(string, int);
+    callback combinar-celdas();
+    callback separar-celda();
+    callback releer-tabla();
     callback cambiar-panel(int);
     /// Ha cambiado el ancho del panel o si se ve.
     callback panel-cambiado();
@@ -259,7 +279,9 @@ export global Estilo {
         if tipo == 9 { return #5d6d7e; }
         if tipo == 10 { return #117a65; }
         if tipo == 11 { return #ba4a00; }
+        if tipo == 102 { return #1b7f5c; }
         if tipo == 100 { return #d9730d; }
+        if tipo == 101 { return #6b4fd8; }
         return #2e8b57;
     }
 }

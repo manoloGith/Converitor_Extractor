@@ -66,7 +66,11 @@ const MODELOS: &[Descarga] = &[
       "c2336493a0a13cd9b9b457ca68aea370b327c362a4a7da4917c2bba96029bceb", "", "modelos/pp-doclayout-s.onnx"),
     d("https://github.com/GreatV/oar-ocr/releases/download/v0.11.2/pp-doclayoutv4.onnx",
       "88729081d05408c7435a0c8766dc62f03d655767cca220bae00742e7a0cdf49a", "", "modelos/pp-doclayoutv4.onnx"),
+    d("https://huggingface.co/Magn1mf/pp-ocrv6-small-htr-onnx/resolve/a1407c6f95a480177421d289d9d17df4f2e44d18/htr-small-fp32.onnx",
+      "8a9442932438bd8b41506f863fd59e3d9708463472e403f8e1deef78e2b5c3a4", "", "modelos/htr-small-fp32.onnx"),
 ];
+
+const MANUSCRITA: &str = "htr-small";
 
 pub fn preparar(carpeta: &Path, sistema: Sistema) -> Resultado {
     fs::create_dir_all(carpeta.join("modelos"))?;
@@ -79,7 +83,15 @@ pub fn preparar(carpeta: &Path, sistema: Sistema) -> Resultado {
             continue;
         }
         println!("Descargando {}…", archivo.destino);
-        let datos = descargar(archivo, carpeta).map_err(|e| format!("{}: {e}", archivo.url))?;
+        let datos = match descargar(archivo, carpeta) {
+            Ok(d) => d,
+            // El programa funciona igual sin este: solo lee peor lo escrito a mano.
+            Err(e) if archivo.destino.contains(MANUSCRITA) => {
+                eprintln!("No se ha podido descargar el modelo de letra manuscrita, que es opcional ({e})");
+                continue;
+            }
+            Err(e) => return Err(format!("{}: {e}", archivo.url).into()),
+        };
         let temporal = destino.with_extension("parte");
         fs::write(&temporal, datos)?;
         fs::rename(temporal, destino)?;

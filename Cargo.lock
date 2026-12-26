@@ -950,6 +950,7 @@ dependencies = [
 name = "ce-aprendizaje"
 version = "0.1.0"
 dependencies = [
+ "ce-campos",
  "ce-modelo",
  "fst",
  "serde",
@@ -1046,6 +1047,7 @@ version = "0.1.0"
 dependencies = [
  "ce-aprendizaje",
  "ce-campos",
+ "ce-edicion",
  "ce-estructura",
  "ce-modelo",
  "ce-ocr",

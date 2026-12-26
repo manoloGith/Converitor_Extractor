@@ -15,12 +15,14 @@
 mod espacios;
 pub mod rutas;
 mod vinetas;
+mod zonas;
 
 use ce_aprendizaje::Perfil;
 use ce_campos::{Plantilla, Registro};
+use ce_estructura::firmas::buscar_firmas;
 use ce_estructura::imagen::{buscar_casillas, buscar_segmentos, enderezar, estimar_inclinacion};
-use ce_estructura::{DetectorDocLayout, DetectorZonas, EntradaPagina, SinDetector, Zona, bloque_en_zona, completar_controles, montar, revisar_titulos};
-use ce_modelo::{Bloque, Control, Documento, Enderezado, OrigenTexto, Pagina, Palabra, Rect, TipoBloque, VERSION_FORMATO};
+use ce_estructura::{DetectorDocLayout, DetectorZonas, EntradaPagina, SinDetector, Zona, completar_controles, montar, revisar_titulos};
+use ce_modelo::{Control, Documento, Enderezado, OrigenTexto, Pagina, Palabra, Rect, TipoBloque, VERSION_FORMATO};
 use ce_ocr::{ErrorOcr, MotorOcr, MotorPaddle};
 use ce_pdf::{ErrorPdf, LectorPdf, PaginaPdf, texto_fiable};
 use image::{RgbImage, imageops};
@@ -28,7 +30,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
-pub use ce_aprendizaje::Aprendido;
+pub use ce_aprendizaje::{Aprendido, ClaseZona};
+pub use zonas::ZonaLeida;
 pub use ce_campos as campos;
 pub use ce_estructura as estructura;
 pub use ce_modelo as modelo;
@@ -126,6 +129,8 @@ pub struct PaginaPreparada {
     pub escala: f32,
     /// Texto incluido en el PDF. Vacío si hay que leer la imagen.
     palabras: Vec<Palabra>,
+    /// Zonas que ve el modelo, en puntos. Se buscan la primera vez que hacen falta.
+    zonas: OnceLock<Vec<Zona>>,
 }
 
 impl Nucleo {
@@ -158,7 +163,7 @@ impl Nucleo {
         if self.ocr.get().is_none() {
             ce_ocr::iniciar(&self.config.carpeta)?;
             // Si otro hilo se ha adelantado, se usa el suyo.
-            let _ = self.ocr.set(Box::new(MotorPaddle::nuevo(&self.modelos(), self.config.hilos)?));
+            let _ = self.ocr.set(Box::new(MotorPaddle::nuevo(&self.modelos(), self.config.hilos, self.config.consumo == Consumo::Normal)?));
         }
         Ok(self.ocr.get().expect("se acaba de crear").as_ref())
     }
@@ -295,6 +300,7 @@ impl Nucleo {
             palabras: if digital { pagina.palabras } else { Vec::new() },
             imagen: enderezar(pagina.imagen, giro),
             escala: pagina.escala,
+            zonas: OnceLock::new(),
         })
     }
 
@@ -321,48 +327,6 @@ impl Nucleo {
             [p] => vec![p.extraer_con(doc, &mut releer)],
             _ => ce_campos::extraer_automatico(plantillas, doc, varios, &mut releer),
         }
-    }
-
-    /// Lee solo una zona, en puntos de la página enderezada, como un bloque del tipo pedido.
-    ///
-    /// Es para las zonas que dibuja o cambia una persona, y para releer un dato que
-    /// no salió bien. El bloque no lleva identificador.
-    pub fn leer_zona(&self, pagina: &PaginaPreparada, zona: Rect, tipo: TipoBloque) -> Result<Bloque, ErrorNucleo> {
-        let limites = Rect::desde_bordes(
-            0.0,
-            0.0,
-            pagina.imagen.width() as f32 / pagina.escala,
-            pagina.imagen.height() as f32 / pagina.escala,
-        );
-        let dentro = |p: &Palabra| zona.contiene(p.caja.centro());
-        // Con algo de margen, el OCR no corta las letras que tocan el borde.
-        let amplia = zona.ampliar(8.0);
-        let amplia = Rect::desde_bordes(
-            amplia.x.max(0.0),
-            amplia.y.max(0.0),
-            amplia.derecha().min(limites.ancho),
-            amplia.abajo().min(limites.alto),
-        );
-        let recorte = recortar(&pagina.imagen, &amplia.escalar(pagina.escala));
-        let mut palabras: Vec<Palabra> = pagina.palabras.iter().filter(|p| dentro(p)).cloned().collect();
-        if palabras.is_empty() && !en_blanco(&recorte) {
-            palabras = self.leer(&recorte, pagina.escala)?;
-            palabras.iter_mut().for_each(|p| (p.caja.x, p.caja.y) = (p.caja.x + amplia.x, p.caja.y + amplia.y));
-            palabras.retain(dentro);
-            if self.config.corregir {
-                self.perfil().corregir_palabras(&mut palabras);
-                ce_campos::comprobar_linea(&mut palabras);
-            }
-        }
-        let segmentos: Vec<_> = if tipo == TipoBloque::Tabla {
-            buscar_segmentos(&recorte, pagina.escala * 72.0)
-                .into_iter()
-                .map(|s| s.escalar(1.0 / pagina.escala).desplazar(amplia.x, amplia.y))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        Ok(bloque_en_zona(tipo, zona, palabras, &segmentos))
     }
 
     fn es_digital(&self, pagina: &PaginaPdf, op: &Opciones) -> bool {
@@ -405,6 +369,8 @@ impl Nucleo {
         };
         let segmentos: Vec<_> =
             buscar_segmentos(&imagen, escala * 72.0).into_iter().map(|s| s.escalar(a_puntos)).collect();
+        // En una página digital, una firma solo puede venir en una imagen.
+        let con_firmas = if digital { imagenes.clone() } else { vec![Rect { x: 0.0, y: 0.0, ancho, alto }] };
         let montada = montar(EntradaPagina { ancho, alto, palabras, zonas, segmentos: segmentos.clone(), imagenes });
         let mut bloques = montada.bloques;
         // En un PDF digital, la negrita y el tamaño exactos ya se han tenido en cuenta.
@@ -416,16 +382,25 @@ impl Nucleo {
         }
         let casillas = buscar_casillas(&imagen, escala * 72.0).into_iter().map(|c| Control { caja: c.caja.escalar(a_puntos), ..c });
         completar_controles(&mut controles, casillas, &segmentos, &bloques, ancho);
+        if !con_firmas.is_empty() && !bloques.is_empty() {
+            let firmas = buscar_firmas(&imagen, escala, &bloques, &segmentos);
+            controles.extend(firmas.into_iter().filter(|f| con_firmas.iter().any(|i| f.caja.dentro_de(i) > 0.7)));
+        }
+        let mut pagina = Pagina { numero, ancho, alto, origen, enderezado: giro, columnas: montada.columnas, bloques, controles, error: None };
+        if self.config.corregir {
+            let aprendidas = self.perfil().zonas_para(&pagina);
+            zonas::repetir(&mut pagina, &aprendidas, &segmentos);
+        }
         if let Some(carpeta) = &op.carpeta_imagenes {
             let recortables =
-                bloques.iter_mut().filter(|b| matches!(b.tipo, TipoBloque::Imagen | TipoBloque::Sello));
+                pagina.bloques.iter_mut().filter(|b| matches!(b.tipo, TipoBloque::Imagen | TipoBloque::Sello));
             for (i, b) in recortables.enumerate() {
                 let nombre = format!("pagina-{numero:04}-imagen-{}.png", i + 1);
                 recortar(&imagen, &b.caja.escalar(escala)).save(carpeta.join(&nombre))?;
                 b.archivo_imagen = Some(nombre);
             }
         }
-        Ok(Pagina { numero, ancho, alto, origen, enderezado: giro, columnas: montada.columnas, bloques, controles, error: None })
+        Ok(pagina)
     }
 
     /// Endereza y lee una página escaneada.
