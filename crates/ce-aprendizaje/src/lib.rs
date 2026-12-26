@@ -1,13 +1,15 @@
 //! Aprendizaje local a partir de correcciones.
 //!
 //! Es una IA pequeña a propósito: ocupa un par de megas, aprende al instante y
-//! casi no gasta CPU. Aprende cuatro cosas:
+//! casi no gasta CPU. Aprende cinco cosas:
 //!
 //! 1. **Palabras** mal leídas y su corrección.
 //! 2. **Confusiones** de letras (`rn` por `m`), que junto con un vocabulario
 //!    español permiten proponer correcciones de palabras nuevas.
 //! 3. **Cuándo fiarse** de una propuesta: lo decide una neurona ([`juez`]).
 //! 4. **Tipos de bloque**: qué aspecto tienen los que se han cambiado.
+//! 5. **Zonas marcadas** y líneas de tablas, para repetirlas en los documentos
+//!    iguales ([`ZonaAprendida`]).
 //!
 //! El programa trae un aprendizaje [`base`](Perfil::con_base), entrenado con PDF
 //! escaneados reales. Lo que corrige cada usuario se suma encima.
@@ -20,9 +22,10 @@ mod alinear;
 mod juez;
 mod lexico;
 mod tipos;
+mod zonas;
 
 use alinear::{cambio_de_letras, parejas};
-use ce_modelo::{Bloque, Documento, OrigenTexto, Palabra, TipoBloque};
+use ce_modelo::{Bloque, Documento, OrigenTexto, Pagina, Palabra, TipoBloque};
 use juez::{Juez, Propuesta, Senales};
 pub use lexico::{cortes, sin_sentido};
 use serde::{Deserialize, Serialize};
@@ -30,6 +33,8 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 use std::{fs, io, path::Path};
 use tipos::EjemploTipo;
+use zonas::PaginaAprendida;
+pub use zonas::{ClaseZona, Rejilla, ZonaAprendida};
 
 const VERSION_PERFIL: u32 = 1;
 const MAX_VOCABULARIO: usize = 200_000;
@@ -63,6 +68,8 @@ pub struct Perfil {
     vocabulario: BTreeMap<String, u32>,
     juez: Juez,
     tipos: Vec<EjemploTipo>,
+    /// Lo que el usuario ha marcado en cada modelo de página.
+    zonas: Vec<PaginaAprendida>,
     /// Aprendizaje que trae el programa. No se guarda con el del usuario.
     #[serde(skip)]
     base: Option<&'static Perfil>,
@@ -81,6 +88,8 @@ pub struct Ejemplo {
 pub struct Aprendido {
     pub palabras: usize,
     pub tipos: usize,
+    /// Zonas marcadas y tablas con las líneas cambiadas.
+    pub zonas: usize,
 }
 
 /// Una corrección posible, con las letras que cambia y sus señales para el juez.
@@ -180,6 +189,15 @@ impl Perfil {
             let cambia = |(a, b): &(&Bloque, &Bloque)| {
                 a.tipo != b.tipo || !a.palabras().map(|p| &p.texto).eq(b.palabras().map(|p| &p.texto))
             };
+            // Las zonas nuevas no tienen identificador de antes: se emparejan por su sitio.
+            let nuevos = despues.bloques.iter().filter(|b| antes.bloques.iter().all(|a| a.id != b.id));
+            for b in nuevos {
+                let suyo = |a: &&Bloque| a.caja.dentro_de(&b.caja) > 0.6 && pares.iter().all(|(p, _)| p.id != a.id);
+                for a in antes.bloques.iter().filter(suyo) {
+                    total.tipos += usize::from(self.aprender_tipo(a, antes, b.tipo) && a.tipo != b.tipo);
+                }
+            }
+            total.zonas += zonas::aprender(&mut self.zonas, antes, despues);
             if !pares.iter().any(cambia) {
                 continue;
             }
@@ -285,13 +303,18 @@ impl Perfil {
         .collect()
     }
 
-    fn aprender_tipo(&mut self, bloque: &Bloque, pagina: &ce_modelo::Pagina, correcto: TipoBloque) {
-        if let Some(e) = EjemploTipo::nuevo(bloque, pagina, correcto) {
-            if self.tipos.len() >= MAX_EJEMPLOS {
-                self.tipos.remove(0);
-            }
-            self.tipos.push(e);
+    fn aprender_tipo(&mut self, bloque: &Bloque, pagina: &Pagina, correcto: TipoBloque) -> bool {
+        let Some(e) = EjemploTipo::nuevo(bloque, pagina, correcto) else { return false };
+        if self.tipos.len() >= MAX_EJEMPLOS {
+            self.tipos.remove(0);
         }
+        self.tipos.push(e);
+        true
+    }
+
+    /// Lo que el usuario ha marcado en otra página igual, colocado en esta.
+    pub fn zonas_para(&self, pagina: &Pagina) -> Vec<ZonaAprendida> {
+        zonas::para(&self.zonas, pagina)
     }
 
     /// Añade al vocabulario palabras que se sabe que están bien escritas.
@@ -468,10 +491,11 @@ impl Perfil {
 
     pub fn resumen(&self) -> String {
         format!(
-            "{} palabras corregidas, {} confusiones de letras, {} ejemplos de bloques y {} palabras de vocabulario",
+            "{} palabras corregidas, {} confusiones de letras, {} ejemplos de bloques, {} zonas marcadas y {} palabras de vocabulario",
             self.palabras.len(),
             self.confusiones.values().map(BTreeMap::len).sum::<usize>(),
             self.tipos.len(),
+            zonas::cuantas(&self.zonas),
             self.vocabulario.len()
         )
     }

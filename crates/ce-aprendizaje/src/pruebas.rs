@@ -1,5 +1,5 @@
 use super::*;
-use ce_modelo::{Alineacion, Enderezado, Linea, Pagina, Rect, VERSION_FORMATO};
+use ce_modelo::{Alineacion, Enderezado, Linea, Rect, VERSION_FORMATO};
 
 fn bloque(id: &str, tipo: TipoBloque, texto: &str, y: f32, alto: f32) -> Bloque {
     let caja = Rect { x: 50.0, y, ancho: 6.0 * texto.len() as f32, alto };
@@ -30,7 +30,7 @@ fn parrafo(texto: &str) -> Documento {
 fn recuerda_una_palabra_y_conserva_los_signos() {
     let mut p = Perfil::default();
     let r = p.aprender(&parrafo("La Ecologia, hoy"), &parrafo("La Ecología, hoy"));
-    assert_eq!(r, Aprendido { palabras: 1, tipos: 0 });
+    assert_eq!(r, Aprendido { palabras: 1, ..Default::default() });
     let mut doc = parrafo("una (Ecologia) nueva");
     p.aplicar(&mut doc);
     assert_eq!(doc.texto(), "una (Ecología) nueva");
@@ -129,4 +129,49 @@ fn sin_cambios_no_aprende_y_el_archivo_se_recupera() {
     p.guardar(&ruta).unwrap();
     assert_eq!(Perfil::cargar(&ruta).unwrap().corregir("Ecologia", 1.0).as_deref(), Some("Ecología"));
     fs::remove_dir_all(carpeta).unwrap();
+}
+
+/// Un impreso de doce renglones con palabras fijas, desplazado `dy`.
+fn impreso(dy: f32) -> Vec<Bloque> {
+    let palabras = ["Solicitud", "Ayuntamiento", "Expediente", "Titular", "Domicilio", "Municipio", "Provincia", "Concepto", "Cantidad", "Importe", "Observaciones", "Registro"];
+    let renglon = |(i, t): (usize, &&str)| bloque(&format!("p1-b{i}"), TipoBloque::Parrafo, t, 60.0 + dy + 50.0 * i as f32, 12.0);
+    palabras.iter().enumerate().map(renglon).collect()
+}
+
+#[test]
+fn recuerda_las_zonas_marcadas_en_un_impreso() {
+    let foto = |dy: f32| Bloque { caja: Rect { x: 200.0, y: 400.0 + dy, ancho: 300.0, alto: 100.0 }, ..bloque("p1-n1", TipoBloque::Imagen, "", 0.0, 1.0) };
+    let antes = documento(impreso(0.0));
+    let mut marcado = antes.clone();
+    marcado.paginas[0].bloques.push(foto(0.0));
+    let mut p = Perfil::default();
+    assert_eq!(p.aprender(&antes, &marcado).zonas, 1);
+
+    // En otro igual, movido 20 puntos.
+    let otro = documento(impreso(20.0));
+    let zonas = p.zonas_para(&otro.paginas[0]);
+    assert_eq!((zonas.len(), zonas[0].clase), (1, ClaseZona::Bloque(TipoBloque::Imagen)));
+    assert!((zonas[0].caja.y - 420.0).abs() < 1.0 && (zonas[0].caja.ancho - 300.0).abs() < 2.0);
+    // En uno distinto, nada.
+    assert!(p.zonas_para(&parrafo("Solicitud de otra cosa").paginas[0]).is_empty());
+
+    // Si después se dice que era texto, manda lo último y no quedan las dos.
+    let mut con_foto = otro.clone();
+    con_foto.paginas[0].bloques.push(foto(20.0));
+    let mut corregido = otro.clone();
+    corregido.paginas[0].bloques.push(Bloque { id: "p1-n2".into(), caja: foto(20.0).caja, ..bloque("", TipoBloque::Parrafo, "Era texto normal", 440.0, 12.0) });
+    corregido.paginas[0].bloques.last_mut().unwrap().palabras_mut().for_each(|w| w.caja.x = 210.0);
+    assert_eq!(p.aprender(&con_foto, &corregido).zonas, 1);
+    let zonas = p.zonas_para(&antes.paginas[0]);
+    assert_eq!(zonas.iter().map(|z| z.clase).collect::<Vec<_>>(), [ClaseZona::Texto]);
+}
+
+#[test]
+fn una_zona_nueva_ensena_el_tipo_de_lo_que_habia() {
+    let antes = documento(impreso(0.0));
+    let mut despues = antes.clone();
+    let b = &mut despues.paginas[0].bloques[3];
+    (b.id, b.tipo) = ("p1-n1".into(), TipoBloque::Titulo);
+    let r = Perfil::default().aprender(&antes, &despues);
+    assert_eq!((r.tipos, r.zonas), (1, 0));
 }

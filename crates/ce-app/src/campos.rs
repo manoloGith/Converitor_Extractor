@@ -239,6 +239,12 @@ impl App {
         }
     }
 
+    /// Añade los campos que hay en una zona marcada como formulario y dice cuántos son.
+    pub fn campos_de_zona(&mut self, pagina: u32, zona: &Rect) -> usize {
+        let hallados = detectar_formulario(self.editor.documento()).campos;
+        self.anadir_campos(hallados.into_iter().filter(|c| c.pagina == pagina && zona.contiene(c.zona.centro())).collect())
+    }
+
     /// Relee los campos en el texto actual. Los vacíos y los dudosos se vuelven
     /// a mirar en la imagen, en el hilo de trabajo.
     pub fn leer_campos(&mut self) {
