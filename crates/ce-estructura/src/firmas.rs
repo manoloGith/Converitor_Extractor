@@ -8,10 +8,10 @@ mod arboles;
 
 use crate::imagen::{Segmento, Tinta};
 use ce_modelo::{Bloque, CONFIANZA_DUDOSA, Control, Linea, Palabra, Rect, TipoBloque, TipoControl};
-use image::{RgbImage, imageops};
+use image::{GrayImage, RgbImage, imageops};
 
 /// Medidas de un trazo suelto con las que se decide si es una firma.
-pub const MEDIDAS: usize = 26;
+pub const MEDIDAS: usize = 28;
 
 /// Zona con tinta que no es texto leído, en puntos, con sus medidas.
 #[derive(Debug, Clone)]
@@ -25,6 +25,36 @@ const CASILLA: f32 = 1.5;
 
 /// Medida que mira (-1 en una hoja), límite o valor, y nodos siguientes.
 struct Nodo(i8, f32, u16, u16);
+
+/// La página antes de quitarle el texto, para ver sobre qué está cada trazo.
+struct Fondo<'a> {
+    gris: &'a GrayImage,
+    tinta: Tinta,
+}
+
+impl Fondo<'_> {
+    /// Parte del fondo de una zona, en píxeles, que es de un mismo tono. En el papel es
+    /// casi todo; en una foto o un dibujo, poco.
+    fn liso(&self, zona: &Rect) -> f32 {
+        const TONO: usize = 11;
+        let limite = |v: f32, n: usize| (v.max(0.0) as usize).min(n);
+        let (x0, x1) = (limite(zona.x, self.tinta.ancho), limite(zona.derecha(), self.tinta.ancho));
+        let mut tonos = [0usize; 256];
+        for y in limite(zona.y, self.tinta.alto)..limite(zona.abajo(), self.tinta.alto) {
+            for x in (x0..x1).filter(|&x| !self.tinta.en(x, y)) {
+                tonos[usize::from(self.gris.get_pixel(x as u32, y as u32).0[0])] += 1;
+            }
+        }
+        let total: usize = tonos.iter().sum();
+        let mut suma = 0;
+        let mediana = tonos.iter().position(|n| {
+            suma += n;
+            suma * 2 >= total
+        });
+        let medio = mediana.unwrap_or(0);
+        tonos[medio.saturating_sub(TONO)..=(medio + TONO).min(255)].iter().sum::<usize>() as f32 / total.max(1) as f32
+    }
+}
 
 /// Probabilidad de que un trazo sea de una firma.
 fn probabilidad(medidas: &[f32; MEDIDAS]) -> f32 {
@@ -81,6 +111,7 @@ pub fn buscar_firmas(imagen: &RgbImage, escala: f32, bloques: &[Bloque], segment
 pub fn candidatas(imagen: &RgbImage, escala: f32, bloques: &[Bloque], segmentos: &[Segmento]) -> Vec<Candidata> {
     let gris = imageops::grayscale(imagen);
     let mut tinta = Tinta::nueva(&gris);
+    let fondo = Fondo { gris: &gris, tinta: tinta.clone() };
     let (mut seguras, mut dudosas): (Vec<&Palabra>, Vec<&Palabra>) = (Vec::new(), Vec::new());
     for l in bloques.iter().flat_map(Bloque::todas_las_lineas) {
         if es_texto(l) { seguras.extend(&l.palabras) } else { dudosas.extend(&l.palabras) }
@@ -117,7 +148,7 @@ pub fn candidatas(imagen: &RgbImage, escala: f32, bloques: &[Bloque], segmentos:
         .filter_map(|(x0, y0, x1, y1)| {
             let caja = Rect::desde_bordes(x0 as f32 * CASILLA, y0 as f32 * CASILLA, (x1 + 1) as f32 * CASILLA, (y1 + 1) as f32 * CASILLA);
             let cabe = (22.0..330.0).contains(&caja.ancho) && (9.0..230.0).contains(&caja.alto);
-            cabe.then(|| Candidata { caja, medidas: medir(imagen, &tinta, escala, &caja, (ancho, alto), bloques, &seguras, &dudosas) })
+            cabe.then(|| Candidata { caja, medidas: medir(imagen, &tinta, &fondo, escala, &caja, (ancho, alto), bloques, &seguras, &dudosas) })
         })
         .collect()
 }
@@ -165,6 +196,7 @@ fn grupos(ocupadas: &[u16], columnas: usize, filas: usize, minimo: u16) -> Vec<(
 fn medir(
     imagen: &RgbImage,
     tinta: &Tinta,
+    fondo: &Fondo,
     escala: f32,
     caja: &Rect,
     (ancho, alto): (f32, f32),
@@ -258,6 +290,9 @@ fn medir(
         f32::from(u8::from(clave)),
         tapadas,
         mayor_hueco(&por_fila).max(mayor_hueco(&por_columna)),
+        // Los recortes y manchas de los bordes, y las fotos, no son firmas.
+        caja.x.min(caja.y).min(ancho - caja.derecha()).min(alto - caja.abajo()),
+        fondo.liso(&caja.ampliar(6.0).escalar(escala)),
     ]
 }
 
@@ -298,4 +333,21 @@ fn trazos(tinta: &Tinta, (x0, y0, x1, y1): (usize, usize, usize, usize)) -> (usi
         cuantos += usize::from(area >= 6);
     }
     (cuantos, mayor as f32 / total.max(1) as f32)
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use image::Luma;
+
+    #[test]
+    fn distingue_el_papel_de_una_foto() {
+        let zona = Rect { x: 10.0, y: 10.0, ancho: 80.0, alto: 40.0 };
+        let liso = |gris: GrayImage| Fondo { gris: &gris, tinta: Tinta::nueva(&gris) }.liso(&zona);
+        // Papel gris con un trazo oscuro, que no cuenta como fondo.
+        let papel = GrayImage::from_fn(100, 60, |x, y| Luma([if x.abs_diff(2 * y) < 2 { 30 } else { 190 }]));
+        assert!(liso(papel) > 0.95);
+        // Un degradado, como los de las fotos.
+        assert!(liso(GrayImage::from_fn(100, 60, |x, _| Luma([(x * 2) as u8]))) < 0.4);
+    }
 }

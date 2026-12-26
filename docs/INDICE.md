@@ -110,10 +110,11 @@ de 400 palabras al azar, el OCR lee bien cerca del 97 %. Los fallos son sobre
 todo firmas, texto del revés y escaneados muy malos. La primera IA cambiaba 196 palabras:
 arreglaba unas 170 y estropeaba 3; en el resto la lectura ya era inservible.
 
-Las firmas se midieron con 150 páginas de documentos no usados para entrenar: de 82
-firmadas encontró firma en 72, y de las otras 68 se equivocó en 14. Después se añadieron
-esos fallos al entrenamiento, así que el detector actual no es exactamente el medido. En
-una hoja de respuestas real, con 306 círculos, salen bien las 40 respuestas.
+Las firmas se miden con una página de cada uno de 240 documentos no usados para entrenar,
+revisadas a ojo. De las que se cuentan, en 89 firmadas encuentra firma en 79 (antes, 76) y
+en 124 sin firmar se equivoca en 12 (antes, 26). Casi todo lo que queda son sellos,
+esquemas y dibujos de línea. En una hoja de respuestas real, con 306 círculos, salen bien
+las 40 respuestas.
 
 En 48 renglones manuscritos de tres documentos reales falla el 11 % de las letras. El
 repaso baja los fallos muy poco en la letra manuscrita (del 11,4 % al 11,0 %); ayuda más

@@ -26,6 +26,7 @@ impl Segmento {
 }
 
 /// Mapa de tinta: píxeles claramente más oscuros que su entorno.
+#[derive(Clone)]
 pub(crate) struct Tinta {
     pub(crate) ancho: usize,
     pub(crate) alto: usize,
