@@ -1,17 +1,20 @@
 //! Word (`.docx`) con títulos, listas y tablas de verdad.
 
 mod continuo;
+mod coser;
 mod numeracion;
 mod pagina;
 mod paquete;
 mod parrafo;
+mod plan;
 mod tabla;
 pub(crate) mod xml;
 
-use crate::aspecto::{self, PaginaVista};
+use crate::aspecto::{self, Color, PaginaVista};
 use crate::{ErrorExportar, Imagenes, guardar};
-use ce_modelo::{Bloque, Documento, TipoBloque};
+use ce_modelo::{Bloque, Documento, Rect, TipoBloque};
 use paquete::Paquete;
+use plan::Plan;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -64,9 +67,9 @@ pub fn exportar(
         otro => otro.map_err(|e| ErrorExportar::Imagen(p.numero, e)),
     })?;
     let (fuente, tamano) = letra_normal(&vistas);
-    let mut creador = Creador { opciones, paquete: Paquete::default(), anclados: String::new(), tamano };
+    let mut creador = Creador { opciones, paquete: Paquete::default(), anclados: String::new(), reglas: Vec::new(), tamano, plan: Plan::seguido(0), medidas: Medidas::default() };
     let cuerpo = match opciones.modo {
-        ModoWord::Parecido => creador.paginas(&vistas),
+        ModoWord::Parecido => coser::coser(&creador.paginas(&vistas)),
         ModoWord::Continuo => creador.continuo(&vistas),
     };
     let titulo = doc.archivo.rsplit_once('.').map_or(doc.archivo.as_str(), |(n, _)| n);
@@ -80,8 +83,24 @@ struct Creador<'a> {
     paquete: Paquete,
     /// Dibujos en posición fija que esperan un párrafo al que unirse.
     anclados: String,
+    /// Líneas horizontales que aún no son el borde de ningún párrafo.
+    reglas: Vec<(Rect, Color)>,
     /// Tamaño de letra normal del documento.
     tamano: f32,
+    /// Cómo se monta la página que se está escribiendo.
+    plan: Plan,
+    medidas: Medidas,
+}
+
+/// Lo que se calcula al escribir una página, para compararla con el original.
+#[derive(Default)]
+struct Medidas {
+    /// Distancia de cada párrafo a su altura en el original.
+    desvios: Vec<f32>,
+    /// Tablas invisibles que ponen unos bloques al lado de otros.
+    tablas: usize,
+    /// Altura a la que acaba el texto, como parte de la de la página.
+    fin: f32,
 }
 
 /// La letra más usada en los párrafos.

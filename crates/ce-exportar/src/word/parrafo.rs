@@ -68,9 +68,26 @@ struct Ajuste {
     ancho: f32,
     /// Separación añadida entre letras.
     separacion: f32,
-    /// Renglones que necesitan un cambio de línea escrito.
-    cambios: Vec<bool>,
+    /// Qué impide que cada renglón coja la primera palabra del siguiente.
+    finales: Vec<Final>,
 }
+
+/// Cómo acaba un renglón en el mismo sitio que el original.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Final {
+    /// La palabra siguiente ya no cabe.
+    Solo,
+    /// Cabría por poco: se separan algo las letras. Al editar no estorba.
+    Separado(f32),
+    /// La siguiente es muy corta: se une a la que va detrás con un espacio de no
+    /// separación, y las dos juntas ya no caben.
+    Unido,
+    /// Un cambio de línea escrito, cuando no hay otra forma.
+    Escrito,
+}
+
+/// Separación entre letras que no se nota.
+const SEPARACION_MAXIMA: f32 = 0.6;
 
 /// Parte de cada espacio que Word puede encoger para meter otra palabra en un
 /// renglón justificado.
@@ -95,11 +112,53 @@ fn encajar(renglones: &[Renglon], original: f32, justificado: bool) -> Ajuste {
         // Lejos de los dos límites, por si el equipo tiene otra versión de la fuente.
         (original.max(minimo + (0.4 * (maximo - minimo)).clamp(0.5, 4.0)), 0.0)
     };
-    let cambios = renglones.iter().map(|r| {
+    let finales = renglones.iter().map(|r| {
         let encoge = if justificado { ENCOGE * r.espacios } else { 0.0 };
-        r.siguiente > 0.0 && con_siguiente(r) + separacion * r.letras - encoge <= ancho
+        let sobra = ancho - (con_siguiente(r) + separacion * r.letras - encoge);
+        if r.siguiente <= 0.0 || sobra < 0.0 {
+            return Final::Solo;
+        }
+        let extra = ((sobra + 0.3) / r.letras.max(1.0) * 20.0).ceil() / 20.0;
+        let cabe = (r.ancho + (separacion + extra) * r.letras) / (1.0 - HOLGURA) <= ancho;
+        if cabe && extra <= SEPARACION_MAXIMA {
+            Final::Separado(extra)
+        } else if justificado {
+            Final::Unido
+        } else {
+            Final::Escrito
+        }
     });
-    Ajuste { ancho, separacion, cambios: cambios.collect() }
+    Ajuste { ancho, separacion, finales: finales.collect() }
+}
+
+/// Distancia máxima de una línea al párrafo del que es borde.
+const LEJOS: f32 = 24.0;
+
+/// Sitio que ocupa un párrafo a lo ancho, para saber si una línea es su borde.
+struct Lados {
+    izquierda: f32,
+    derecha: f32,
+    /// Lo que necesita su texto.
+    ancho: f32,
+    unico: bool,
+    centrado: bool,
+    a_la_derecha: bool,
+}
+
+impl Lados {
+    fn pega(&self, r: &Rect) -> bool {
+        let (izquierda, derecha) = ((r.x - self.izquierda).abs() < 6.0, (r.derecha() - self.derecha).abs() < 6.0);
+        if !self.unico {
+            return izquierda && derecha;
+        }
+        // Un renglón solo puede ensancharse o estrecharse hasta donde llega la línea.
+        let centro = (self.izquierda + self.derecha) / 2.0;
+        r.ancho > 0.95 * self.ancho && match (self.centrado, self.a_la_derecha) {
+            (true, _) => (r.centro().0 - centro).abs() < 4.0,
+            (_, true) => derecha,
+            _ => izquierda,
+        }
+    }
 }
 
 /// Corta los renglones en párrafos: donde hay un cambio de línea a propósito o
@@ -240,6 +299,7 @@ impl Creador<'_> {
         let antes = vigesimas((primera - SOBRE_BASE * paso - *cursor).min(margen)).max(0);
         let paso = vigesimas(paso);
         *cursor += (antes + paso * n as i32) as f32 / 20.0;
+        self.medidas.desvios.push((*cursor - paso as f32 / 20.0 * (n as f32 - SOBRE_BASE) - primera).abs());
 
         let tramos = tramos_parrafo(lineas);
         // Letra más estrecha o más separada que la de la fuente elegida.
@@ -294,7 +354,7 @@ impl Creador<'_> {
             renglones[0].ancho += sangria;
         }
         let justificado = f.alineacion == Alineacion::Justificado && n > 1;
-        let Ajuste { mut ancho, separacion, cambios } = encajar(&renglones, derecha - izquierda, justificado);
+        let Ajuste { mut ancho, separacion, finales } = encajar(&renglones, derecha - izquierda, justificado);
         if n == 1 {
             // Un solo renglón: se deja sitio de sobra para que no se parta.
             let palabras = &lineas[0].palabras;
@@ -306,7 +366,7 @@ impl Creador<'_> {
 
         // Sangrías desde los bordes de la región.
         let (ini, fin) = (region.x, region.x + region.ancho);
-        let (sangria_izq, sangria_der, alineacion) = if centrado {
+        let (mut sangria_izq, mut sangria_der, alineacion) = if centrado {
             // Word centra entre las dos sangrías.
             let medio = if n == 1 { (centro - ini).min(fin - centro).max(ancho / 2.0) } else { ancho / 2.0 };
             (centro - medio - ini, fin - centro - medio, "center")
@@ -317,6 +377,37 @@ impl Creador<'_> {
             (izquierda - ini, if n == 1 { sobra.min(0.0) } else { sobra }, if justificado { "both" } else { "left" })
         };
 
+        // Las líneas que tiene justo encima o debajo son sus bordes.
+        let mut antes = antes;
+        let mut bordes = String::new();
+        if f.suelo.is_none() {
+            let abajo = *cursor;
+            let arriba = abajo - (paso * n as i32) as f32 / 20.0;
+            let cabe = Lados { izquierda: ini + sangria_izq + sangria.min(0.0), derecha: fin - sangria_der, ancho, unico: n == 1, centrado, a_la_derecha };
+            let encima = (arriba - (antes as f32 / 20.0).min(LEJOS)).min(arriba - 0.5) - 0.5..arriba + 2.0;
+            for (lado, zona) in [("top", encima), ("bottom", abajo - 2.0..abajo + 0.6 * letra)] {
+                let Some(i) = self.reglas.iter().position(|(r, _)| zona.contains(&r.y) && cabe.pega(r)) else { continue };
+                let (r, [rojo, verde, azul]) = self.reglas[i];
+                let separacion = if lado == "top" { arriba - r.y } else { r.y - abajo }.round().max(0.0);
+                let borde = format!("<w:{lado} w:val=\"single\" w:sz=\"6\" w:space=\"{separacion}\" w:color=\"{rojo:02X}{verde:02X}{azul:02X}\"/>");
+                if n == 1 {
+                    if !bordes.is_empty() && (r.x - ini - sangria_izq).abs() + (fin - r.derecha() - sangria_der).abs() > 6.0 {
+                        continue;
+                    }
+                    (sangria_izq, sangria_der) = (if centrado || a_la_derecha { r.x - ini } else { sangria_izq }, if a_la_derecha { sangria_der } else { fin - r.derecha() });
+                }
+                self.reglas.remove(i);
+                bordes += &borde;
+                if lado == "top" {
+                    antes = (antes - vigesimas(separacion + 0.75)).max(0);
+                } else {
+                    *cursor += separacion + 0.75;
+                }
+            }
+        }
+        let antes = (antes as f32 * self.plan.huecos()).round() as i32;
+        let paso = (paso as f32 * self.plan.renglones()).round() as i32;
+
         let mut p = String::from("<w:p><w:pPr>");
         if !f.estilo.is_empty() {
             p += &format!("<w:pStyle w:val=\"{}\"/>", f.estilo);
@@ -326,6 +417,9 @@ impl Creador<'_> {
             let lista = self.paquete.numeracion.lista(m);
             p += &format!("<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"{lista}\"/></w:numPr>");
             primera_linea = x_marca - izquierda;
+        }
+        if !bordes.is_empty() {
+            p += &format!("<w:pBdr>{bordes}</w:pBdr>");
         }
         if let Some(c) = f.fondo {
             p += &format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{:02X}{:02X}{:02X}\"/>", c[0], c[1], c[2]);
@@ -353,21 +447,25 @@ impl Creador<'_> {
         }
         p += "</w:pPr>";
         p += &std::mem::take(&mut self.anclados);
-        p += &self.texto(v, &tramos, &retoque, &cambios, &posiciones, f.numero_pagina);
+        p += &self.texto(v, &tramos, &retoque, &finales, &posiciones, f.numero_pagina);
         p + "</w:p>"
     }
 
-    fn texto(&self, v: &PaginaVista, tramos: &[Tramo], retoque: &Letra, cambios: &[bool], huecos: &[usize], mut numero: bool) -> String {
+    fn texto(&self, v: &PaginaVista, tramos: &[Tramo], retoque: &Letra, finales: &[Final], huecos: &[usize], mut numero: bool) -> String {
         let mut texto = Texto::default();
         let mut en_linea = (0, 0);
         for t in tramos {
             en_linea = if t.linea == en_linea.0 { (t.linea, en_linea.1 + 1) } else { (t.linea, 1) };
             let cambia = en_linea.1 == 1 && t.linea > 0;
-            let letra = Letra { separacion: retoque.separacion, escala: retoque.escala, ..self.letra(v, t.palabra) };
+            let extra = if let Final::Separado(extra) = finales[t.linea] { extra } else { 0.0 };
+            let letra = Letra { separacion: retoque.separacion + extra, escala: retoque.escala, ..self.letra(v, t.palabra) };
             match t.separador {
                 _ if t.linea == 0 && huecos.contains(&(en_linea.1 - 1)) => texto.marca("<w:tab/>"),
                 Some('\n') => texto.marca("<w:br/>"),
-                Some(_) if cambia && cambios[t.linea - 1] => texto.marca("<w:br/>"),
+                Some(_) if cambia && finales[t.linea - 1] == Final::Escrito => texto.marca("<w:br/>"),
+                Some(_) if en_linea.1 == 2 && t.linea > 0 && finales[t.linea - 1] == Final::Unido => {
+                    texto.anadir("\u{a0}", &Letra { subrayada: false, ..letra.clone() });
+                }
                 Some(_) => texto.anadir(" ", &Letra { subrayada: false, ..letra.clone() }),
                 // Guion que solo se ve si la palabra sigue partida ahí.
                 None if cambia => texto.marca("<w:softHyphen/>"),
@@ -401,7 +499,7 @@ mod pruebas {
     #[test]
     fn no_toca_nada_si_ya_cabe() {
         let a = encajar(&[r(195.0, 30.0), r(100.0, 0.0)], 200.0, true);
-        assert_eq!(a, Ajuste { ancho: 200.0, separacion: 0.0, cambios: vec![false, false] });
+        assert_eq!(a, Ajuste { ancho: 200.0, separacion: 0.0, finales: vec![Final::Solo; 2] });
     }
 
     #[test]
@@ -413,13 +511,13 @@ mod pruebas {
     #[test]
     fn mueve_el_margen_si_no_esta_justificado() {
         let a = encajar(&[r(203.0, 30.0), r(100.0, 0.0)], 200.0, false);
-        assert!(a.separacion == 0.0 && (204.0..230.0).contains(&a.ancho) && a.cambios == [false, false]);
+        assert!(a.separacion == 0.0 && (204.0..230.0).contains(&a.ancho) && a.finales == [Final::Solo; 2]);
     }
 
     #[test]
-    fn escribe_el_cambio_de_linea_donde_word_no_lo_haria() {
-        // La palabra siguiente cabría, sobre todo si Word encoge los espacios.
-        assert_eq!(encajar(&[r(180.0, 25.0), r(190.0, 40.0), r(90.0, 0.0)], 200.0, true).cambios, [true, false, false]);
-        assert_eq!(encajar(&[r(100.0, 20.0), r(200.0, 0.0)], 200.0, false).cambios, [true, false]);
+    fn acaba_los_renglones_donde_word_no_lo_haria() {
+        // Cabe por poco, sobre todo si Word encoge los espacios.
+        assert_eq!(encajar(&[r(180.0, 25.0), r(190.0, 40.0), r(90.0, 0.0)], 200.0, true).finales, [Final::Separado(0.15), Final::Solo, Final::Solo]);
+        assert_eq!(encajar(&[r(100.0, 20.0), r(200.0, 0.0)], 200.0, false).finales, [Final::Escrito, Final::Solo]);
     }
 }
