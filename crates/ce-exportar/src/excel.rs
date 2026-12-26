@@ -2,7 +2,7 @@
 
 mod valores;
 
-use crate::{CONFIANZA_DUDOSA, ErrorExportar, guardar};
+use crate::{ErrorExportar, guardar};
 use ce_modelo::{Alineacion, Celda, Documento, Linea, Tabla, TipoBloque};
 use rust_xlsxwriter::{DocProperties, Format, FormatAlign, FormatBorder, Workbook, Worksheet};
 use std::path::Path;
@@ -89,7 +89,7 @@ fn formato(c: &Celda, con_bordes: bool, valor: &Valor, opciones: &OpcionesExcel)
     if palabras().next().is_some() && palabras().all(|p| p.estilo.as_ref().is_some_and(|e| e.negrita)) {
         f = f.set_bold();
     }
-    if opciones.resaltar_dudosas && palabras().any(|p| p.confianza < CONFIANZA_DUDOSA) {
+    if opciones.resaltar_dudosas && palabras().any(|p| p.es_dudosa()) {
         f = f.set_background_color("#FFF2A8");
     }
     match valor {

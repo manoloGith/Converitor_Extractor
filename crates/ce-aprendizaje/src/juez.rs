@@ -34,7 +34,7 @@ pub fn frecuencia(palabra: &str, propios: u32) -> f32 {
     general.max(propia)
 }
 
-fn sin_tildes(t: &str) -> String {
+pub fn sin_tildes(t: &str) -> String {
     let quitar = |c| match c {
         'á' => 'a',
         'é' => 'e',

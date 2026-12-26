@@ -36,6 +36,8 @@ const MAX_VOCABULARIO: usize = 200_000;
 const MAX_EJEMPLOS: usize = 2_000;
 /// Probabilidad mínima para aplicar una corrección a una palabra nueva.
 const SEGURIDAD: f32 = 0.8;
+/// Cuánto más probable es que esté mal una palabra que no se conoce, a igual lectura.
+const RECELO: f32 = 4.5;
 /// Cuánto cambia el juez con cada corrección del usuario.
 const PASO_USUARIO: f32 = 0.05;
 /// Por encima de esta frecuencia (log10) una palabra es demasiado corriente
@@ -329,7 +331,25 @@ impl Perfil {
         if self.palabras.contains_key(leida) || self.vocabulario.contains_key(&leida.to_lowercase()) {
             return None;
         }
-        self.proponer(leida, confianza).filter(|(_, p)| *p >= SEGURIDAD).map(|(nueva, _)| nueva)
+        // «Secretaría» no pasa a «Secretaria»: si ha leído una tilde y así existe, está.
+        let quita_tilde = |nueva: &str| {
+            self.conocida(leida) && nueva.to_lowercase() == juez::sin_tildes(leida) && nueva.to_lowercase() != leida.to_lowercase()
+        };
+        self.proponer(leida, confianza).filter(|(nueva, p)| *p >= SEGURIDAD && !quita_tilde(nueva)).map(|(nueva, _)| nueva)
+    }
+
+    fn conocida(&self, palabra: &str) -> bool {
+        let minusculas = palabra.to_lowercase();
+        self.vocabulario.contains_key(&minusculas) || lexico::frecuencia(&minusculas).is_some()
+    }
+
+    /// Confianza final de una palabra: baja si tiene letras de sobra para conocerla y no se conoce.
+    fn recelar(&self, palabra: &str, confianza: f32) -> f32 {
+        let (_, nucleo, _) = separar_signos(palabra);
+        if nucleo.chars().count() < 3 || !solo_letras(nucleo) || self.conocida(nucleo) {
+            return confianza;
+        }
+        confianza / (confianza + RECELO * (1.0 - confianza))
     }
 
     /// La mejor corrección posible de una palabra y la probabilidad de que acierte.
@@ -431,7 +451,7 @@ impl Perfil {
         cambian_tipos
     }
 
-    /// Corrige palabras seguidas leídas por el OCR. Las que llevan estilo son digitales y no se tocan.
+    /// Corrige palabras seguidas leídas por el OCR y ajusta su confianza. Las que llevan estilo son digitales y no se tocan.
     pub fn corregir_palabras<'a>(&self, palabras: impl IntoIterator<Item = &'a mut Palabra>) {
         let mut cortada = false;
         for p in palabras.into_iter().filter(|p| p.estilo.is_none()) {
@@ -439,6 +459,9 @@ impl Perfil {
             let trozo = std::mem::replace(&mut cortada, p.texto.ends_with('-')) || cortada;
             if let Some(nueva) = (!trozo).then(|| self.corregir(&p.texto, p.confianza)).flatten() {
                 p.texto_ocr = Some(std::mem::replace(&mut p.texto, nueva));
+            }
+            if !trozo {
+                p.confianza = self.recelar(&p.texto, p.confianza);
             }
         }
     }

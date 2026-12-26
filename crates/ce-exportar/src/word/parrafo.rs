@@ -4,7 +4,7 @@ use super::numeracion::Marca;
 use super::xml::{Letra, Texto, vigesimas};
 use super::Creador;
 use crate::aspecto::{Color, PaginaVista};
-use crate::{CONFIANZA_DUDOSA, metricas};
+use crate::metricas;
 use ce_modelo::{Alineacion, Linea, Palabra, Rect, Tramo, tramos_parrafo};
 
 /// Espacio donde se escribe: la página, una columna o una celda.
@@ -235,7 +235,7 @@ impl Creador<'_> {
         Letra {
             estilo: p.estilo.clone(),
             subrayada: v.esta_subrayada(p),
-            dudosa: self.opciones.resaltar_dudosas && p.confianza < CONFIANZA_DUDOSA,
+            dudosa: self.opciones.resaltar_dudosas && p.es_dudosa(),
             separacion: 0.0,
             escala: 0,
         }
