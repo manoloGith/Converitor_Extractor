@@ -17,9 +17,12 @@ hay que instalar nada. Hace falta Windows 10 u 11 de 64 bits.
 1. **Abre un documento** o arrástralo a la ventana y pulsa «Reconocer». Puede ser
    un PDF, una imagen (JPG, PNG, TIFF, BMP, GIF o WebP) o un PostScript (PS o EPS).
 2. **Corrige.** Al pulsar un bloque se puede escribir su texto o cambiar su tipo.
-   Los recuadros se mueven y se estiran con el ratón, y con «Dibujar zona» se lee
-   una zona nueva. «Repasar» enseña una a una las palabras dudosas con su imagen.
+   Los recuadros se mueven y se estiran con el ratón. Con «Dibujar zona», o eligiendo
+   un bloque, se marca un área y se dice qué es (texto con sus títulos, imagen,
+   tabla o formulario), y se vuelve a leer sabiéndolo. «Repasar» enseña una a una las palabras dudosas con su imagen.
    Las correcciones enseñan a la IA.
+   Al elegir una tabla se ven sus líneas sobre la página: se dibujan, se mueven y se
+   quitan con el ratón, y las celdas se combinan y se separan.
 3. **Exporta** a PDF con texto, PDF/A, Word o Excel.
 4. **Saca datos.** Si el documento es un formulario, sus campos aparecen solos en
    «Campos». Quita los que sobren y dibuja un recuadro sobre los que falten. Todo
@@ -152,6 +155,10 @@ tus correcciones. En la aplicación basta con corregir; desde la consola:
    deja los `id` como están.
 3. `converitor aprender documento.json documento-corregido.json`
 
+También recuerda las zonas que marcas: dónde está cada una, qué es y las líneas de
+sus tablas. En los documentos iguales las repite sola, aunque unos sean digitales y
+otros escaneados. Para reconocerlos guarda algunas palabras impresas de la página.
+
 Aprende al momento, sin tarjeta gráfica. Lo tuyo se guarda en
 `%LOCALAPPDATA%\Converitor\aprendizaje.json` y no sale del equipo. Cuando cambia
 una palabra, conserva la lectura original en `texto_ocr`. Nunca cambia una
@@ -186,11 +193,11 @@ for bloque in doc.paginas.iter().flat_map(|p| &p.bloques) {
 | `ce-pdf` | Abre el documento, dibuja sus páginas y saca el texto digital |
 | `ce-ocr` | Lee el texto de una imagen. Se puede cambiar el motor (`MotorOcr`) |
 | `ce-estructura` | Endereza la página y reconoce bloques, tablas, columnas y orden de lectura. Se puede cambiar el detector (`DetectorZonas`) |
-| `ce-aprendizaje` | Corrige y aprende |
+| `ce-aprendizaje` | Corrige y aprende, también de las zonas marcadas |
 | `ce-nucleo` | Une todo lo anterior |
 | `ce-campos` | Detecta formularios y saca datos de zonas marcadas, con plantillas, y los guarda en Excel, CSV o JSON. Solo depende de `ce-modelo` |
 | `ce-exportar` | Escribe PDF con texto, PDF/A, Word y Excel |
-| `ce-edicion` | Corrige el documento: texto, tipos, orden y tablas, con deshacer |
+| `ce-edicion` | Corrige el documento: texto, tipos, zonas, orden y las líneas y celdas de las tablas, con deshacer |
 | `ce-app` | La aplicación de ventanas |
 | `ce-cli` | El programa de consola |
 
