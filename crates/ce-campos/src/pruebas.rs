@@ -284,6 +284,25 @@ fn campos_rellenables_del_pdf() {
 }
 
 #[test]
+fn hoja_de_respuestas_y_casillas_redondas() {
+    let mut p = pagina(1, &[(50.0, 100.0, "01"), (50.0, 130.0, "02"), (50.0, 200.0, "Pago:"), (125.0, 200.0, "Tarjeta"), (215.0, 200.0, "Efectivo")]);
+    for (fila, buena) in [(0, "C"), (1, "A")] {
+        for (i, letra) in ["A", "B", "C"].into_iter().enumerate() {
+            p.controles.push(control(TipoControl::Opcion, 100.0 + 30.0 * i as f32, 100.0 + 30.0 * fila as f32, 10.0, "", letra, letra == buena));
+        }
+    }
+    p.controles.push(control(TipoControl::Opcion, 110.0, 200.0, 10.0, "", "", false));
+    p.controles.push(control(TipoControl::Opcion, 200.0, 200.0, 10.0, "", "", true));
+    let doc = documento("examen.pdf", vec![p]);
+    let r = extraer_automatico(&[], &doc, false, &mut |_, _| None).remove(0);
+    let vistos: Vec<_> = r.campos.iter().map(|c| (c.nombre.as_str(), c.valor.as_str())).collect();
+    assert_eq!(vistos, [("01", "C"), ("02", "A"), ("Tarjeta", "No"), ("Efectivo", "Sí")]);
+    // Un recuadro sobre todas las opciones da la elegida.
+    let campo = Campo::nuevo("Pago", TipoCampo::Texto, 1, Rect { x: 100.0, y: 195.0, ancho: 200.0, alto: 20.0 });
+    assert_eq!(leer(&doc, &campo).valor, "Efectivo");
+}
+
+#[test]
 fn una_factura_no_es_un_formulario() {
     let (doc, plantilla) = muestra();
     assert!(!detectar_formulario(&doc).seguro);

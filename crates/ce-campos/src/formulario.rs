@@ -8,7 +8,7 @@ use crate::extraer::dentro;
 use crate::plantilla::{etiqueta_de_casilla, nombre_de, tipo_de};
 use crate::texto::{Ficha, clave, fichas, mismo_renglon, renglones};
 use crate::{Campo, Plantilla, Registro, TipoCampo, elegir, leer, sugerir};
-use ce_modelo::{Bloque, Celda, Documento, Pagina, Rect, Tabla, TipoBloque, TipoControl};
+use ce_modelo::{Bloque, Celda, Control, Documento, Pagina, Rect, Tabla, TipoBloque, TipoControl};
 
 /// Resultado de [`detectar_formulario`].
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -210,8 +210,9 @@ fn pregunta(p: &Pagina, fichas: &[Ficha], caja: &Rect, etiqueta: Option<&Rect>) 
 
 /// Casillas y huecos encontrados en la imagen, con lo que cuenta cada uno.
 fn impresos(doc: &Documento, p: &Pagina, fichas: &[Ficha]) -> Vec<(Campo, usize)> {
-    let mut salida = Vec::new();
-    for c in p.controles.iter().filter(|c| c.nombre.is_empty()) {
+    let mut salida = de_letras(p, fichas);
+    // Las que llevan una letra dentro no son un campo cada una.
+    for c in p.controles.iter().filter(|c| c.nombre.is_empty() && !(c.tipo == TipoControl::Opcion && !c.valor.is_empty())) {
         match c.tipo {
             TipoControl::Casilla | TipoControl::Opcion => {
                 let campo = de_casilla(p, fichas, c.caja);
@@ -231,6 +232,39 @@ fn impresos(doc: &Documento, p: &Pagina, fichas: &[Ficha]) -> Vec<(Campo, usize)
         }
     }
     salida
+}
+
+/// Un campo por cada fila «1. Ⓐ Ⓑ Ⓒ Ⓓ» de una hoja de respuestas.
+fn de_letras(p: &Pagina, fichas: &[Ficha]) -> Vec<(Campo, usize)> {
+    let mut opciones: Vec<&Control> =
+        p.controles.iter().filter(|c| c.tipo == TipoControl::Opcion && c.nombre.is_empty() && !c.valor.is_empty()).collect();
+    opciones.sort_by(|a, b| a.caja.x.total_cmp(&b.caja.x));
+    let mut filas: Vec<Vec<&Control>> = Vec::new();
+    for c in opciones {
+        let sigue = |f: &Vec<&Control>| {
+            let u = f[f.len() - 1];
+            // La letra tiene que avanzar: en «Ⓐ Ⓑ Ⓐ Ⓑ» hay dos preguntas.
+            let hueco = c.caja.x - u.caja.derecha();
+            let antes = f.len().checked_sub(2).map_or(4.0 * c.caja.ancho, |i| 1.5 * (u.caja.x - f[i].caja.derecha()));
+            mismo_renglon(&u.caja, &c.caja) && !f.iter().any(|o| o.valor == c.valor) && hueco < antes
+        };
+        match filas.iter_mut().find(|f| sigue(f)) {
+            Some(f) => f.push(c),
+            None => filas.push(vec![c]),
+        }
+    }
+    let campo = |f: &Vec<&Control>| {
+        let zona = Rect::envolver(f.iter().map(|c| &c.caja))?.ampliar(1.0);
+        // El número o la pregunta va delante, hasta las opciones de la pregunta anterior.
+        let anterior = p.controles.iter().filter(|c| mismo_renglon(&c.caja, &zona) && c.caja.derecha() < zona.x).map(|c| c.caja.derecha()).fold(0.0, f32::max);
+        let mut delante: Vec<&Ficha> =
+            fichas.iter().filter(|f| mismo_renglon(&f.caja, &zona) && f.caja.x > anterior && f.caja.derecha() < zona.x + 2.0).collect();
+        delante.sort_by(|a, b| a.caja.x.total_cmp(&b.caja.x));
+        let texto = delante.iter().map(|f| f.texto.as_str()).collect::<Vec<_>>().join(" ");
+        let nombre = nombre_de(&texto);
+        Some((Campo::nuevo(if nombre.is_empty() { "Opción" } else { &nombre }, TipoCampo::Texto, p.numero, zona), 2))
+    };
+    filas.iter().filter(|f| f.len() >= 2).filter_map(campo).collect()
 }
 
 /// Un nombre de campo es corto y tiene letras; una frase, no.

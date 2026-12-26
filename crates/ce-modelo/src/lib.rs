@@ -56,6 +56,7 @@ pub struct Control {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub nombre: String,
     /// Lo escrito en un campo rellenable. El de un hueco impreso está en los bloques.
+    /// En un círculo impreso, la letra que lleva dentro: «A» en «Ⓐ Ⓑ Ⓒ».
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub valor: String,
     #[serde(default)]
@@ -71,7 +72,8 @@ pub enum TipoControl {
     Texto,
     /// Casilla que se marca, rellenable o impresa.
     Casilla,
-    /// Opción de un grupo en el que solo se elige una.
+    /// Opción de un grupo en el que solo se elige una, rellenable o impresa. Las
+    /// impresas son las casillas redondas y no llevan nombre.
     Opcion,
     /// Línea o recuadro impreso donde se escribe.
     Hueco,

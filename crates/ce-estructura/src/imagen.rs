@@ -1,5 +1,6 @@
 //! Operaciones de imagen: inclinación, giros y líneas dibujadas.
 
+use crate::redondas::buscar_redondas;
 use ce_modelo::{Control, Enderezado, Rect, TipoControl};
 use image::{GrayImage, Rgb, RgbImage, imageops};
 
@@ -24,9 +25,9 @@ impl Segmento {
 }
 
 /// Mapa de tinta: píxeles claramente más oscuros que su entorno.
-struct Tinta {
-    ancho: usize,
-    alto: usize,
+pub(crate) struct Tinta {
+    pub(crate) ancho: usize,
+    pub(crate) alto: usize,
     datos: Vec<bool>,
 }
 
@@ -58,7 +59,7 @@ impl Tinta {
         Self { ancho, alto, datos }
     }
 
-    fn en(&self, x: usize, y: usize) -> bool {
+    pub(crate) fn en(&self, x: usize, y: usize) -> bool {
         self.datos[y * self.ancho + x]
     }
 }
@@ -202,14 +203,17 @@ fn en_direccion(tinta: &Tinta, horizontal: bool, ppp: f32) -> Vec<Segmento> {
         .collect()
 }
 
-/// Busca casillas impresas y mira si están marcadas. Las cajas van en píxeles.
+/// Busca casillas impresas, cuadradas y redondas, y mira si están marcadas. Las
+/// cajas van en píxeles.
 ///
-/// Una casilla es un cuadrado suelto de 6,5 a 24 puntos: los de una cuadrícula
-/// comparten sus lados con los vecinos y no cuentan.
+/// Una casilla cuadrada es un cuadro suelto de 6,5 a 24 puntos: los de una cuadrícula
+/// comparten sus lados con los vecinos y no cuentan. Las redondas salen como
+/// [`TipoControl::Opcion`].
 pub fn buscar_casillas(imagen: &RgbImage, ppp: f32) -> Vec<Control> {
     let gris = imageops::grayscale(imagen);
     let tinta = Tinta::nueva(&gris);
     let (minimo, maximo) = ((ppp * 0.09) as usize, (ppp * 0.33) as usize);
+    let dibujos = dibujos_sueltos(&tinta);
     // Tinta en un punto, con un píxel de margen a los lados.
     let cerca = |x: usize, y: usize| {
         (y.saturating_sub(1)..=(y + 1).min(tinta.alto - 1))
@@ -227,7 +231,7 @@ pub fn buscar_casillas(imagen: &RgbImage, ppp: f32) -> Vec<Control> {
             confianza: if (0.03..0.08).contains(&relleno) { 0.6 } else { 0.97 },
         }
     };
-    let mut salida: Vec<Control> = cuadros_sueltos(&tinta, minimo, maximo)
+    let mut salida: Vec<Control> = cuadros_sueltos(&tinta, &dibujos, minimo, maximo)
         .into_iter()
         // Un cuadro relleno de color es la leyenda de un gráfico.
         .filter(|c| parte_escrita(&gris, c) < 0.85)
@@ -270,11 +274,12 @@ pub fn buscar_casillas(imagen: &RgbImage, ppp: f32) -> Vec<Control> {
             salida.push(casilla(c));
         }
     }
+    salida.extend(buscar_redondas(&gris, &tinta, &dibujos, minimo, maximo));
     salida
 }
 
-/// Dibujos aislados con forma de cuadro, aunque estén algo torcidos.
-fn cuadros_sueltos(tinta: &Tinta, minimo: usize, maximo: usize) -> Vec<Rect> {
+/// Caja `(x0, y0, x1, y1)`, con los bordes incluidos, de cada dibujo aislado.
+fn dibujos_sueltos(tinta: &Tinta) -> Vec<(usize, usize, usize, usize)> {
     let (ancho, alto) = (tinta.ancho, tinta.alto);
     let mut visto = vec![false; ancho * alto];
     let mut pendientes = Vec::new();
@@ -299,6 +304,15 @@ fn cuadros_sueltos(tinta: &Tinta, minimo: usize, maximo: usize) -> Vec<Rect> {
                 }
             }
         }
+        salida.push((x0, y0, x1, y1));
+    }
+    salida
+}
+
+/// Los dibujos con forma de cuadro, aunque estén algo torcidos.
+fn cuadros_sueltos(tinta: &Tinta, dibujos: &[(usize, usize, usize, usize)], minimo: usize, maximo: usize) -> Vec<Rect> {
+    let mut salida = Vec::new();
+    for &(x0, y0, x1, y1) in dibujos {
         let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
         if !(minimo..=maximo).contains(&w) || h * 5 < w * 4 || h * 10 > w * 17 {
             continue;

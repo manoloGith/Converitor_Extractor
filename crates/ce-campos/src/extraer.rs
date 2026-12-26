@@ -146,6 +146,47 @@ fn leer_control(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Option<Valo
     Some(interpretar(campo, pagina.numero, &[&ficha]))
 }
 
+/// Lee un recuadro que abarca varias casillas redondas: vale el texto de la marcada.
+fn leer_opciones(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Option<Valor> {
+    let impresa = |c: &&Control| c.tipo == TipoControl::Opcion && c.nombre.is_empty() && campo.zona.contiene(c.caja.centro());
+    let mut opciones: Vec<&Control> = pagina.controles.iter().filter(impresa).collect();
+    if opciones.len() < 2 {
+        return None;
+    }
+    opciones.sort_by(|a, b| a.caja.x.total_cmp(&b.caja.x));
+    // Un número por columnas, como el de un DNI: cada una tiene las cifras del 0 al 9.
+    let repetidas = opciones.iter().enumerate().any(|(i, c)| !c.valor.is_empty() && opciones[..i].iter().any(|o| o.valor == c.valor));
+    let marcadas: Vec<&Control> = opciones.iter().copied().filter(|c| c.marcado).collect();
+    if marcadas.is_empty() {
+        return Some(vacio(campo, pagina.numero, campo.zona, "no hay ninguna opción marcada"));
+    }
+    let texto = |c: &Control| match c.valor.as_str() {
+        "" => etiqueta_de_casilla(pagina, fichas, &c.caja).map_or_else(|| "Sí".into(), |e| nombre_de(&e.texto)),
+        letra => letra.to_string(),
+    };
+    let textos: Vec<String> = marcadas.iter().map(|c| texto(c)).collect();
+    let caja = Rect::envolver(marcadas.iter().map(|c| &c.caja)).unwrap_or(campo.zona);
+    let confianza = opciones.iter().map(|c| c.confianza).fold(1.0, f32::min);
+    let ficha = Ficha {
+        clave: String::new(),
+        texto: textos.join(if repetidas { "" } else { ", " }),
+        caja,
+        confianza,
+        grupo: 0,
+        en_celda: false,
+        fija: false,
+    };
+    let mut valor = interpretar(campo, pagina.numero, &[&ficha]);
+    if marcadas.len() > 1 && !repetidas {
+        valor.estado = Estado::Dudoso;
+        valor.motivo = Some("hay varias opciones marcadas".into());
+    } else if confianza < CONFIANZA_MINIMA {
+        valor.estado = Estado::Dudoso;
+        valor.motivo = Some("no se ve bien cuál está marcada".into());
+    }
+    Some(valor)
+}
+
 fn valor_marcado(campo: &Campo, pagina: u32, c: &Control) -> Valor {
     let texto = if c.marcado { "Sí" } else { "No" };
     let seguro = c.confianza >= CONFIANZA_MINIMA;
@@ -181,6 +222,9 @@ pub(crate) fn leer_en(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Valor
     }
     if campo.tipo == TipoCampo::Tabla {
         return leer_tabla(pagina, fichas, campo);
+    }
+    if let Some(valor) = leer_opciones(pagina, fichas, campo) {
+        return valor;
     }
     let etiqueta = campo.etiqueta.as_ref().filter(|e| e.dentro);
     let quitar = |v: &mut Vec<&Ficha>| {
