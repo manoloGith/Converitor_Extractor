@@ -17,7 +17,7 @@ fn bloque(id: &str, tipo: TipoBloque, texto: &str, y: f32, alto: f32) -> Bloque 
 fn documento(bloques: Vec<Bloque>) -> Documento {
     let pagina = Pagina {
         numero: 1, ancho: 595.0, alto: 842.0, origen: OrigenTexto::Ocr,
-        enderezado: Enderezado::default(), columnas: 1, bloques, error: None,
+        enderezado: Enderezado::default(), columnas: 1, bloques, controles: vec![], error: None,
     };
     Documento { version_formato: VERSION_FORMATO, archivo: "a.pdf".into(), idioma: "es".into(), paginas: vec![pagina] }
 }

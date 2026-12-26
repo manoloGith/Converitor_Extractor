@@ -5,7 +5,7 @@ use crate::lienzo::Hecho;
 use crate::tareas::Tarea;
 use crate::vista::{TIPO_CAMPO, marco, modelo, plural};
 use crate::{CampoVista, Marco, Programa};
-use ce_campos::{Campo, Estado, Plantilla, Registro, TipoCampo, Valor, buscar_habituales, elegir, leer, sugerir};
+use ce_campos::{Campo, Estado, Plantilla, Registro, TipoCampo, Valor, buscar_habituales, detectar_formulario, elegir, leer, sugerir};
 use ce_modelo::{Documento, Rect};
 use ce_nucleo::rutas;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
@@ -110,6 +110,7 @@ pub fn preparar(ventana: &crate::Ventana) {
     p.on_tipo_de_campo(|i, t| con_app(move |a| a.tipo_de_campo(i as usize, t as usize)));
     p.on_borrar_campo(|i| con_app(move |a| a.borrar_campo(i as usize)));
     p.on_buscar_habituales(|| con_app(|a| a.buscar_habituales()));
+    p.on_detectar_formulario(|| con_app(|a| a.detectar_formulario()));
     p.on_guardar_plantilla(|n| con_app(move |a| a.guardar_plantilla(n.trim())));
     p.on_cargar_plantilla(|i| con_app(move |a| a.pedir_plantilla(usize::try_from(i - 1).ok())));
     p.on_borrar_plantilla(|| {
@@ -199,6 +200,42 @@ impl App {
             let i = todas.iter().position(|q| std::ptr::eq(p, q));
             self.poner_plantilla(i);
             self.decir(format!("Documento reconocido. Se parece un {:.0} % a la plantilla «{}»: sus datos están en «Campos».", n * 100.0, p.nombre));
+            return;
+        }
+        let f = detectar_formulario(self.editor.documento());
+        if f.seguro {
+            let nuevos = self.anadir_campos(f.campos);
+            // Se pueden volver a detectar: no hay nada dibujado que perder.
+            self.campos.sin_guardar = false;
+            self.decir(format!("Documento reconocido. Parece un formulario: {} en «Campos».", plural(nuevos, "campo detectado", "campos detectados")));
+        }
+    }
+
+    /// Añade los campos que no pisan a los que ya hay y dice cuántos son.
+    fn anadir_campos(&mut self, nuevos: Vec<Campo>) -> usize {
+        let lista = &mut self.campos.lista;
+        let antes = lista.len();
+        let libres: Vec<Campo> = nuevos.into_iter().filter(|n| !lista.iter().any(|c| c.pisa(n))).collect();
+        lista.extend(libres);
+        sin_repetir(lista);
+        let cuantos = lista.len() - antes;
+        if cuantos > 0 {
+            self.campos_cambiados();
+        }
+        cuantos
+    }
+
+    /// Añade los campos del formulario sin tocar los recuadros dibujados a mano.
+    fn detectar_formulario(&mut self) {
+        self.volcar();
+        let habia = !self.campos.lista.is_empty();
+        let encontrados = detectar_formulario(self.editor.documento()).campos;
+        let ninguno = encontrados.is_empty();
+        match self.anadir_campos(encontrados) {
+            0 if ninguno => self.decir("No se han encontrado campos de formulario. Dibuja un recuadro sobre cada dato."),
+            0 => self.decir("Los campos del formulario ya están en la lista."),
+            n if habia => self.decir(format!("{}. Los que ya tenías no han cambiado.", plural(n, "campo añadido", "campos añadidos"))),
+            n => self.decir(format!("{}. Quita los que no te interesen o dibuja los que falten.", plural(n, "campo detectado", "campos detectados"))),
         }
     }
 

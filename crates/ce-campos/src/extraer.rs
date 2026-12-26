@@ -1,10 +1,10 @@
 //! Aplica una plantilla a un documento y lee cada campo.
 
 use crate::alinear::{Ajuste, Movimiento, ajustar, claves};
-use crate::plantilla::{PARECIDO_MINIMO, renglon_debajo, siguiente};
+use crate::plantilla::{PARECIDO_MINIMO, casilla_en, etiqueta_de_casilla, nombre_de, renglon_debajo, siguiente};
 use crate::texto::{Ficha, buscar_frase, fichas, fichas_de, mismo_renglon, renglones, se_parecen, unir};
 use crate::{Campo, Plantilla, TipoCampo};
-use ce_modelo::{Bloque, Documento, Linea, OrigenTexto, Pagina, Rect};
+use ce_modelo::{Bloque, Control, Documento, Linea, OrigenTexto, Pagina, Rect, TipoControl};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,8 +112,73 @@ pub fn leer(doc: &Documento, campo: &Campo) -> Valor {
     }
 }
 
+/// Campos rellenables de la página con ese nombre interno.
+fn controles_de<'a>(pagina: &'a Pagina, campo: &Campo) -> Vec<&'a Control> {
+    let Some(nombre) = &campo.control else { return Vec::new() };
+    pagina.controles.iter().filter(|c| c.nombre == *nombre).collect()
+}
+
+/// Lee un campo rellenable del PDF: no depende del OCR ni de dónde esté.
+fn leer_control(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Option<Valor> {
+    let controles = controles_de(pagina, campo);
+    let primero = *controles.first()?;
+    if campo.tipo == TipoCampo::Casilla {
+        let lejos = |c: &&&Control| (c.caja.centro().0 - campo.zona.centro().0).hypot(c.caja.centro().1 - campo.zona.centro().1);
+        let c = controles.iter().min_by(|a, b| lejos(a).total_cmp(&lejos(b)))?;
+        return Some(valor_marcado(campo, pagina.numero, c));
+    }
+    let (texto, caja) = if primero.tipo == TipoControl::Texto {
+        (primero.valor.clone(), primero.caja)
+    } else {
+        // Un grupo de opciones vale lo que diga el texto de la elegida.
+        match controles.iter().find(|c| c.marcado) {
+            Some(c) => {
+                let etiqueta = etiqueta_de_casilla(pagina, fichas, &c.caja).map(|e| nombre_de(&e.texto));
+                (etiqueta.unwrap_or_else(|| "Sí".into()), c.caja)
+            }
+            None => (String::new(), campo.zona),
+        }
+    };
+    if texto.trim().is_empty() {
+        return Some(vacio(campo, pagina.numero, caja, "el campo está sin rellenar"));
+    }
+    let ficha = Ficha { clave: String::new(), texto, caja, confianza: 1.0, grupo: 0, en_celda: false, fija: false };
+    Some(interpretar(campo, pagina.numero, &[&ficha]))
+}
+
+fn valor_marcado(campo: &Campo, pagina: u32, c: &Control) -> Valor {
+    let texto = if c.marcado { "Sí" } else { "No" };
+    let seguro = c.confianza >= CONFIANZA_MINIMA;
+    Valor {
+        texto: texto.into(),
+        valor: texto.into(),
+        confianza: c.confianza,
+        estado: if seguro { Estado::Correcto } else { Estado::Dudoso },
+        motivo: (!seguro).then(|| "no se ve bien si está marcada".into()),
+        ..vacio(campo, pagina, c.caja, "")
+    }
+}
+
+fn leer_casilla(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Valor {
+    if let Some(c) = casilla_en(pagina, &campo.zona) {
+        return valor_marcado(campo, pagina.numero, c);
+    }
+    let cogidas: Vec<&Ficha> = fichas.iter().filter(|f| dentro(&f.caja, &campo.zona)).collect();
+    let mut valor = interpretar(campo, pagina.numero, &cogidas);
+    // Una marca que tapa el cuadro deja de parecer una casilla.
+    valor.estado = Estado::Dudoso;
+    valor.motivo = Some(if valor.valor.is_empty() { "no se distingue la casilla" } else { "la marca tapa la casilla" }.into());
+    valor
+}
+
 /// Lee un campo cuya zona y etiqueta ya están colocadas en esta página.
 pub(crate) fn leer_en(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Valor {
+    if let Some(valor) = leer_control(pagina, fichas, campo) {
+        return valor;
+    }
+    if campo.tipo == TipoCampo::Casilla {
+        return leer_casilla(pagina, fichas, campo);
+    }
     if campo.tipo == TipoCampo::Tabla {
         return leer_tabla(pagina, fichas, campo);
     }
@@ -333,7 +398,15 @@ impl Plantilla {
     /// Cuánto se parece el documento a la muestra, de 0 a 1.
     pub fn parecido(&self, doc: &Documento) -> f32 {
         let paginas: Vec<&Pagina> = doc.paginas.iter().collect();
-        self.emparejar(&paginas).iter().map(|(_, p)| p.parecido).fold(0.0, f32::max)
+        let texto = self.emparejar(&paginas).iter().map(|(_, p)| p.parecido).fold(0.0, f32::max);
+        // Los mismos campos rellenables, con los mismos nombres, son el mismo formulario.
+        let nombres: Vec<&String> = self.campos.iter().filter_map(|c| c.control.as_ref()).collect();
+        let estan = nombres.iter().filter(|n| doc.paginas.iter().flat_map(|p| &p.controles).any(|c| c.nombre == ***n)).count();
+        let con_texto = self.paginas.iter().any(|p| p.anclas.len() >= 10);
+        if nombres.len() < 3 || (con_texto && texto == 0.0) {
+            return texto;
+        }
+        texto.max(0.9 * estan as f32 / nombres.len() as f32)
     }
 
     /// Saca los datos de un documento.
@@ -440,7 +513,9 @@ impl Plantilla {
                     return vacio(campo, campo.pagina, campo.zona, "el documento no tiene esa página");
                 };
                 let mut valor = leer_en(s.pareja.pagina, &s.pareja.fichas, &s.campo);
-                if valor.estado != Estado::Correcto
+                let releible = campo.tipo != TipoCampo::Casilla && controles_de(s.pareja.pagina, campo).is_empty();
+                if releible
+                    && valor.estado != Estado::Correcto
                     && s.pareja.pagina.error.is_none()
                     && let Some(otro) = releer_campo(&s, releer)
                     && mejor(&otro, &valor)
@@ -502,6 +577,16 @@ struct Situado<'p, 'a> {
 fn situar<'p, 'a>(campo: &Campo, parejas: &'p [(u32, Pareja<'a>)]) -> Option<Situado<'p, 'a>> {
     let (_, propia) = parejas.iter().find(|(n, _)| *n == campo.pagina)?;
     let zona = propia.movimiento.rect(&campo.zona);
+    // El mismo campo rellenable: está donde diga el PDF.
+    let con_el_campo = std::iter::once(propia).chain(parejas.iter().map(|(_, p)| p));
+    for pareja in con_el_campo {
+        let lejos = |c: &&Control| (c.caja.centro().0 - zona.centro().0).hypot(c.caja.centro().1 - zona.centro().1);
+        if let Some(c) = controles_de(pareja.pagina, campo).into_iter().min_by(|a, b| lejos(a).total_cmp(&lejos(b))) {
+            let zona = if c.tipo == TipoControl::Opcion && campo.tipo != TipoCampo::Casilla { zona } else { c.caja };
+            let campo = Campo { pagina: pareja.pagina.numero, zona, ..campo.clone() };
+            return Some(Situado { pareja, campo, aviso: None });
+        }
+    }
     let encajada = propia.parecido > 0.0;
     let en = |pareja: &'p Pareja<'a>, dx: f32, dy: f32, etiqueta: Option<Rect>, aviso| {
         let mut campo = campo.clone();

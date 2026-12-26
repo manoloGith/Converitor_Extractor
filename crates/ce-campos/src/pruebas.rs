@@ -1,5 +1,5 @@
 use super::*;
-use ce_modelo::{Bloque, Documento, Enderezado, Linea, OrigenTexto, Pagina, Palabra, Rect, TipoBloque, VERSION_FORMATO};
+use ce_modelo::{Bloque, Control, Documento, Enderezado, Linea, OrigenTexto, Pagina, Palabra, Rect, TipoBloque, TipoControl, VERSION_FORMATO};
 
 /// Página escrita con renglones en (x, y); cada letra mide 5 × 10 puntos.
 fn pagina(numero: u32, textos: &[(f32, f32, &str)]) -> Pagina {
@@ -36,6 +36,7 @@ fn pagina(numero: u32, textos: &[(f32, f32, &str)]) -> Pagina {
         enderezado: Enderezado::default(),
         columnas: 1,
         bloques: textos.iter().enumerate().map(bloque).collect(),
+        controles: vec![],
         error: None,
     }
 }
@@ -212,4 +213,80 @@ fn encuentra_datos_habituales() {
     let h: Vec<_> = buscar_habituales(&doc).into_iter().map(|h| (h.nombre, h.valor)).collect();
     let esperado = [("FACTURA Nº", "2026/0147"), ("NIF", "B12345674"), ("Fecha de emisión", "2026-03-14"), ("Total", "1054.76")];
     assert_eq!(h, esperado.map(|(a, b)| (a.to_string(), b.to_string())));
+}
+
+fn control(tipo: TipoControl, x: f32, y: f32, ancho: f32, nombre: &str, valor: &str, marcado: bool) -> Control {
+    let caja = Rect { x, y, ancho, alto: 10.0 };
+    Control { tipo, caja, nombre: nombre.into(), valor: valor.into(), marcado, confianza: 1.0 }
+}
+
+/// Formulario impreso, relleno o en blanco.
+fn solicitud(nombre: &str, marcada: bool) -> Documento {
+    let mut p = pagina(1, &[
+        (50.0, 50.0, "Solicitud de empadronamiento municipal"),
+        (50.0, 100.0, "Nombre:"),
+        (92.0, 100.0, nombre),
+        (65.0, 140.0, "Cambio de residencia"),
+        (265.0, 140.0, "Nacimiento"),
+        (50.0, 180.0, "Pase por la oficina con la documentación original"),
+    ]);
+    p.bloques.retain(|b| !b.lineas[0].palabras[0].texto.is_empty());
+    p.controles = vec![
+        control(TipoControl::Hueco, 90.0, 98.0, 250.0, "", "", false),
+        control(TipoControl::Casilla, 50.0, 140.0, 10.0, "", "", marcada),
+        control(TipoControl::Casilla, 250.0, 140.0, 10.0, "", "", !marcada),
+    ];
+    documento("solicitud.pdf", vec![p])
+}
+
+#[test]
+fn detecta_un_formulario_impreso_y_lo_repite() {
+    let blanco = solicitud("", false);
+    let f = detectar_formulario(&blanco);
+    let vistos: Vec<_> = f.campos.iter().map(|c| (c.nombre.as_str(), c.tipo)).collect();
+    use TipoCampo::*;
+    assert_eq!(vistos, [("Nombre", Texto), ("Cambio de residencia", Casilla), ("Nacimiento", Casilla)]);
+    assert!(f.seguro);
+
+    // Mixta: lo detectado más un recuadro a mano.
+    let mut campos = f.campos;
+    campos.push(Campo::nuevo("Título", Texto, 1, Rect { x: 48.0, y: 48.0, ancho: 200.0, alto: 14.0 }));
+    let plantilla = Plantilla::crear("Solicitud", &blanco, campos);
+    let relleno = solicitud("Begoña Peña", true);
+    assert_eq!(valores(&plantilla.extraer(&relleno)), ["Begoña Peña", "Sí", "No", "Solicitud de empadronamiento municipal"]);
+    // Sin plantilla sale lo mismo, salvo el recuadro.
+    let r = extraer_automatico(&[], &relleno, false, &mut |_, _| None);
+    assert_eq!(valores(&r[0]), ["Begoña Peña", "Sí", "No"]);
+}
+
+#[test]
+fn campos_rellenables_del_pdf() {
+    let doc = |valor: &str, si: bool| {
+        let mut p = pagina(1, &[(50.0, 100.0, "Correo electrónico:"), (65.0, 140.0, "Acepto"), (50.0, 180.0, "Pago:"), (105.0, 180.0, "Tarjeta"), (175.0, 180.0, "Efectivo")]);
+        p.controles = vec![
+            control(TipoControl::Texto, 160.0, 100.0, 200.0, "f1.correo[0]", valor, false),
+            control(TipoControl::Casilla, 50.0, 140.0, 10.0, "acepto", "", si),
+            control(TipoControl::Opcion, 90.0, 180.0, 10.0, "pago", "Tarjeta", false),
+            control(TipoControl::Opcion, 160.0, 180.0, 10.0, "pago", "Efectivo", si),
+        ];
+        documento("alta.pdf", vec![p])
+    };
+    let f = detectar_formulario(&doc("", false));
+    let vistos: Vec<_> = f.campos.iter().map(|c| (c.nombre.as_str(), c.tipo, c.control.as_deref())).collect();
+    use TipoCampo::*;
+    assert_eq!(vistos, [
+        ("Correo electrónico", Correo, Some("f1.correo[0]")),
+        ("Acepto", Casilla, Some("acepto")),
+        ("Pago", Texto, Some("pago")),
+    ]);
+    let plantilla = Plantilla::crear("Alta", &doc("", false), f.campos);
+    assert_eq!(valores(&plantilla.extraer(&doc("ana@ejemplo.es", true))), ["ana@ejemplo.es", "Sí", "Efectivo"]);
+}
+
+#[test]
+fn una_factura_no_es_un_formulario() {
+    let (doc, plantilla) = muestra();
+    assert!(!detectar_formulario(&doc).seguro);
+    assert!(extraer_automatico(&[], &doc, false, &mut |_, _| None).is_empty());
+    assert_eq!(extraer_automatico(&[plantilla], &doc, false, &mut |_, _| None).len(), 1);
 }

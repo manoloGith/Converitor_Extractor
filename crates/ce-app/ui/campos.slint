@@ -35,10 +35,18 @@ export component PanelCampos inherits Rectangle {
                 spacing: 6px;
                 Button {
                     horizontal-stretch: 1;
-                    text: "Buscar datos habituales";
+                    text: "Detectar formulario";
+                    enabled: Programa.pagina-reconocida && !Programa.ocupado;
+                    clicked => { Programa.detectar-formulario(); }
+                }
+                Button {
+                    horizontal-stretch: 1;
+                    text: "Datos habituales";
                     enabled: Programa.pagina-reconocida && !Programa.ocupado;
                     clicked => { Programa.buscar-habituales(); }
                 }
+            }
+            HorizontalLayout {
                 Button {
                     horizontal-stretch: 1;
                     text: "Guardar datos…";
@@ -59,7 +67,7 @@ export component PanelCampos inherits Rectangle {
                 color: Palette.foreground;
                 text: !Programa.abierto ? "Abre un PDF para extraer sus datos."
                     : !Programa.pagina-reconocida ? "Reconoce la página y después dibuja un recuadro sobre cada dato que te interese."
-                    : "Dibuja un recuadro sobre cada dato que te interese. Después puedes guardar los recuadros como plantilla para otros documentos iguales.";
+                    : "Pulsa «Detectar formulario» o dibuja un recuadro sobre cada dato que te interese. Puedes combinar las dos cosas y guardarlo todo como plantilla para otros documentos iguales.";
             }
         }
         if Programa.campos.length > 0 : ScrollView {

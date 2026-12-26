@@ -13,7 +13,8 @@ BASE = Path(__file__).parent / "pdf"
 VARIANTES = {"escaneado": (300, 0.4, 5, 0.6, 80), "malo": (150, -1.3, 14, 0.7, 45)}
 
 for origen in sorted(BASE.glob("*.pdf")):
-    if "_" in origen.stem:
+    # Los campos de un rellenable solo existen en el PDF digital.
+    if "_" in origen.stem or origen.stem == "rellenable":
         continue
     for nombre, (ppp, giro, ruido, desenfoque, calidad) in VARIANTES.items():
         azar = np.random.default_rng(7)

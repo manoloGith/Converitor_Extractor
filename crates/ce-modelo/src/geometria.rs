@@ -88,6 +88,19 @@ impl Enderezado {
             _ => (x, y),
         }
     }
+
+    /// Lo contrario de [`a_original`](Self::a_original): de la página del PDF a la enderezada.
+    pub fn desde_original(&self, (x, y): (f32, f32), ancho: f32, alto: f32) -> (f32, f32) {
+        let (x, y) = match self.cuartos % 4 {
+            1 => (ancho - y, x),
+            2 => (ancho - x, alto - y),
+            3 => (y, alto - x),
+            _ => (x, y),
+        };
+        let (sen, cos) = (-self.grados).to_radians().sin_cos();
+        let (dx, dy) = (x - ancho / 2.0, y - alto / 2.0);
+        (ancho / 2.0 + dx * cos - dy * sen, alto / 2.0 + dx * sen + dy * cos)
+    }
 }
 
 #[cfg(test)]
@@ -102,6 +115,15 @@ mod pruebas {
         for (cuartos, girado, (an, al)) in casos {
             let e = Enderezado { cuartos, grados: 0.0 };
             assert_eq!(e.a_original(girado, an, al), (10.0, 20.0), "{cuartos} cuartos");
+        }
+    }
+
+    #[test]
+    fn ida_y_vuelta_del_enderezado() {
+        for cuartos in 0..4 {
+            let e = Enderezado { cuartos, grados: 1.7 };
+            let (x, y) = e.desde_original(e.a_original((30.0, 40.0), 200.0, 300.0), 200.0, 300.0);
+            assert!((x - 30.0).abs() < 0.01 && (y - 40.0).abs() < 0.01, "{cuartos} cuartos: {x} {y}");
         }
     }
 

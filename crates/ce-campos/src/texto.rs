@@ -1,6 +1,6 @@
 //! Palabras de una página y búsqueda de textos en ella.
 
-use ce_modelo::{Linea, Pagina, Rect};
+use ce_modelo::{Linea, Pagina, Rect, TipoControl};
 
 /// Palabra con lo necesario para buscarla y agruparla.
 #[derive(Debug, Clone)]
@@ -29,17 +29,68 @@ pub(crate) fn fichas(pagina: &Pagina) -> Vec<Ficha> {
             grupo += 1;
         }
     }
+    quitar_casillas(pagina, &mut salida);
     salida
+}
+
+/// El OCR lee las casillas como una letra o un cuadro, a veces pegado a la palabra
+/// siguiente: «XNacimiento». Eso no es texto.
+fn quitar_casillas(pagina: &Pagina, fichas: &mut Vec<Ficha>) {
+    let casillas = pagina.controles.iter().filter(|c| matches!(c.tipo, TipoControl::Casilla | TipoControl::Opcion));
+    for c in casillas.map(|c| c.caja) {
+        let Some(i) = fichas.iter().position(|f| mismo_renglon(&f.caja, &c) && f.caja.solape_x(&c) >= 0.5 * c.ancho) else {
+            continue;
+        };
+        let f = fichas.remove(i);
+        let letras: Vec<char> = f.texto.chars().collect();
+        let margen = 0.8 * c.ancho;
+        let corte = if letras.len() == 1 {
+            continue;
+        } else if let Some(n) = letras.iter().position(|c| matches!(c, '□' | '☐' | '☒')) {
+            n
+        } else if c.x - f.caja.x < margen {
+            0
+        } else if f.caja.derecha() - c.derecha() < margen {
+            letras.len()
+        } else {
+            // «provincial.Personal»: se corta hacia donde cae la casilla, mejor ante una mayúscula.
+            let letra = (f.caja.ancho - c.ancho) / letras.len() as f32;
+            let n = ((c.x - f.caja.x) / letra).round() as usize;
+            let empieza = |&j: &usize| letras[j].is_uppercase() && !letras[j - 1].is_uppercase();
+            let cerca = (n.saturating_sub(3).max(1)..(n + 4).min(letras.len())).filter(empieza);
+            cerca.min_by_key(|j| j.abs_diff(n)).unwrap_or(n.min(letras.len()))
+        };
+        let antes: String = letras[..corte].iter().collect();
+        let despues: String = letras[corte..].iter().collect();
+        let resto = despues.trim_start_matches(['□', '☐', '☒', '✓', '×']);
+        // La equis de la marca, pegada a su texto: «XCambio».
+        let sigue = |r: &&str| r.starts_with(char::is_uppercase) || r.chars().count() >= 3;
+        let resto = if resto.len() == despues.len() { resto.strip_prefix(['X', 'x']).filter(sigue).unwrap_or(resto) } else { resto };
+        let trozos = [(antes.as_str(), f.caja.x, c.x - 1.0), (resto, c.derecha() + 1.0, f.caja.derecha().max(c.derecha() + 2.0))];
+        for (n, (texto, x0, x1)) in trozos.into_iter().filter(|t| !t.0.is_empty()).enumerate() {
+            let caja = Rect { x: x0, ancho: (x1 - x0).max(1.0), ..f.caja };
+            fichas.insert(i + n, Ficha { clave: clave(texto), texto: texto.into(), caja, ..f.clone() });
+        }
+    }
 }
 
 pub(crate) fn fichas_de(lineas: &[Linea], grupo: usize, en_celda: bool, salida: &mut Vec<Ficha>) {
     for p in lineas.iter().flat_map(|l| &l.palabras) {
+        // Las líneas de puntos o guiones son el hueco, no un dato.
+        if p.texto.chars().count() >= 3 && p.texto.chars().all(|c| matches!(c, '_' | '.' | '…')) {
+            continue;
+        }
         let total = p.texto.chars().count().max(1) as f32;
         let mut hechas = 0.0;
         for parte in partir(&p.texto) {
             let n = parte.chars().count() as f32;
             let caja = Rect { x: p.caja.x + p.caja.ancho * hechas / total, ancho: p.caja.ancho * n / total, ..p.caja };
             hechas += n;
+            let sin_puntos = parte.trim_end_matches(['_', '…']);
+            let parte = if parte.contains("_____") || parte.contains('…') { sin_puntos } else { parte };
+            if parte.is_empty() {
+                continue;
+            }
             salida.push(Ficha { texto: parte.into(), clave: clave(parte), caja, confianza: p.confianza, grupo, en_celda, fija: false });
         }
     }

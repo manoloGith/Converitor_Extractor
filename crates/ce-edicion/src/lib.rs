@@ -464,7 +464,7 @@ mod muestras {
             enderezado: Enderezado::default(),
             columnas: 1,
             bloques,
-            error: None,
+            controles: vec![], error: None,
         };
         Documento { version_formato: VERSION_FORMATO, archivo: "a.pdf".into(), idioma: "es".into(), paginas: vec![pagina] }
     }

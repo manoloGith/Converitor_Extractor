@@ -4,7 +4,7 @@ use crate::app::{App, Elegir, con_app, con_extension, dialogo};
 use crate::tareas::{Aviso, Origen, Taller, Tarea};
 use crate::vista::{modelo, plural};
 use crate::{Dialogo, FilaLote, PedidoLote, Programa, Ventana};
-use ce_campos::{Plantilla, Registro, elegir};
+use ce_campos::{Plantilla, Registro, extraer_automatico};
 use ce_exportar::{ErrorExportar, ImagenesPdf, excel, pdf, word};
 use ce_modelo::Documento;
 use ce_nucleo::pdf::LectorPdf;
@@ -75,9 +75,10 @@ pub struct Lote {
     formatos: Vec<Formato>,
     resaltar: bool,
     forzar_ocr: bool,
-    /// Vacío para no sacar campos.
+    campos: bool,
+    /// Vacío para usar los campos del formulario.
     plantillas: Vec<Plantilla>,
-    /// En cada PDF se usa la que más se parece, si alguna se parece.
+    /// En cada PDF se usa la que más se parece; si ninguna, los campos del formulario.
     automatica: bool,
     varios: bool,
 }
@@ -179,21 +180,23 @@ impl Taller {
                 Err(e) => return Err(Fallo::Otro(e.to_string())),
             }
         }
-        if !lote.plantillas.is_empty() {
-            let elegida = if lote.automatica { elegir(&lote.plantillas, &doc).map(|(p, _)| p) } else { lote.plantillas.first() };
-            match elegida {
-                None => notas.push("no se parece a ninguna plantilla".into()),
-                Some(p) => {
-                    let mut releer = |pagina: &_, caja| self.releer(&origen, pagina, caja);
-                    let mut nuevos = if lote.varios { p.extraer_varios(&doc, &mut releer) } else { vec![p.extraer_con(&doc, &mut releer)] };
-                    let avisos: usize = nuevos.iter().map(|r| r.avisos().len()).sum();
-                    for r in &mut nuevos {
-                        r.archivo = ruta.strip_prefix(&lote.carpeta).unwrap_or(ruta).display().to_string();
-                    }
-                    let datos = if lote.varios { format!("{}, ", plural(nuevos.len(), "documento", "documentos")) } else { String::new() };
-                    notas.push(if avisos > 0 { format!("{datos}{} por revisar", plural(avisos, "dato", "datos")) } else { format!("{datos}datos correctos") });
-                    registros.extend(nuevos);
+        if lote.campos {
+            let mut releer = |pagina: &_, caja| self.releer(&origen, pagina, caja);
+            let mut nuevos = match lote.plantillas.first().filter(|_| !lote.automatica) {
+                Some(p) if lote.varios => p.extraer_varios(&doc, &mut releer),
+                Some(p) => vec![p.extraer_con(&doc, &mut releer)],
+                None => extraer_automatico(&lote.plantillas, &doc, lote.varios, &mut releer),
+            };
+            if nuevos.is_empty() {
+                notas.push(if lote.plantillas.is_empty() { "no parece un formulario" } else { "ni se parece a una plantilla ni es un formulario" }.into());
+            } else {
+                let avisos: usize = nuevos.iter().map(|r| r.avisos().len()).sum();
+                for r in &mut nuevos {
+                    r.archivo = ruta.strip_prefix(&lote.carpeta).unwrap_or(ruta).display().to_string();
                 }
+                let datos = if lote.varios { format!("{}, ", plural(nuevos.len(), "documento", "documentos")) } else { String::new() };
+                notas.push(if avisos > 0 { format!("{datos}{} por revisar", plural(avisos, "dato", "datos")) } else { format!("{datos}datos correctos") });
+                registros.extend(nuevos);
             }
         }
         let malas = doc.paginas.iter().filter(|p| p.error.is_some()).count();
@@ -338,7 +341,9 @@ impl App {
     fn abrir_lote(&mut self) {
         self.con_ventana(|p| {
             let nombres = self.plantillas().map(|p| p.nombre.as_str().into());
-            p.set_plantillas_lote(modelo(std::iter::once("La que más se parezca".into()).chain(nombres).collect()));
+            // Las dos primeras no son plantillas guardadas: `empezar_lote` cuenta con ello.
+            let fijas = ["Automática", "Detectar formulario"].map(Into::into);
+            p.set_plantillas_lote(modelo(fijas.into_iter().chain(nombres).collect()));
             p.set_filas_lote(ModelRc::from(self.lote.filas.clone()));
         });
         // El diálogo se abre siempre con la casilla de subcarpetas sin marcar.
@@ -382,10 +387,10 @@ impl App {
             p.word.then_some(Formato::Word(word::ModoWord::Parecido)),
             p.excel.then_some(Formato::Excel),
         ];
-        let plantillas = match usize::try_from(p.plantilla - 1) {
-            _ if !p.campos => Vec::new(),
-            Ok(i) => self.plantillas().nth(i).cloned().into_iter().collect(),
-            Err(_) => self.plantillas().cloned().collect(),
+        let plantillas = match p.plantilla {
+            ..=0 => self.plantillas().cloned().collect(),
+            1 => Vec::new(),
+            i => self.plantillas().nth(i as usize - 2).cloned().into_iter().collect(),
         };
         let lote = Lote {
             archivos: self.lote.archivos.clone(),
@@ -394,6 +399,7 @@ impl App {
             formatos: formatos.into_iter().flatten().collect(),
             resaltar: self.ajustes.resaltar,
             forzar_ocr: self.ajustes.forzar_ocr,
+            campos: p.campos,
             plantillas,
             automatica: p.plantilla < 1,
             varios: p.varios,
