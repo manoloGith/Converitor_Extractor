@@ -160,7 +160,8 @@ pub struct Linea {
 pub struct Palabra {
     pub texto: String,
     pub caja: Rect,
-    /// Confianza del reconocimiento, de 0 a 1. Vale 1 en texto digital.
+    /// Confianza del reconocimiento, de 0 a 1. Es la de su letra menos segura, y baja
+    /// si la palabra no se conoce. Vale 1 en texto digital y en lo revisado a mano.
     pub confianza: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estilo: Option<Estilo>,
@@ -205,6 +206,19 @@ pub struct Celda {
     pub alineacion: Alineacion,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lineas: Vec<Linea>,
+}
+
+/// Por debajo de esta confianza conviene que una persona mire la palabra.
+///
+/// Con PDF reales señala del 3 al 5 % del texto y entre dos tercios y seis séptimos de
+/// los errores. Bajarla ahorra repaso a cambio de dejar pasar más.
+pub const CONFIANZA_DUDOSA: f32 = 0.8;
+
+impl Palabra {
+    /// Indica si conviene revisarla: el OCR no estaba seguro o la cambió la IA.
+    pub fn es_dudosa(&self) -> bool {
+        self.confianza < CONFIANZA_DUDOSA || (self.texto_ocr.is_some() && self.confianza < 1.0)
+    }
 }
 
 impl Linea {

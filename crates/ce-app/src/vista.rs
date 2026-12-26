@@ -1,7 +1,7 @@
 //! Pasa el documento a lo que enseña la ventana.
 
 use crate::{BloqueVista, CeldaVista, Marco};
-use ce_edicion::{Sitio, es_dudosa, texto_editable};
+use ce_edicion::{Sitio, texto_editable};
 use ce_modelo::{Alineacion, Bloque, Linea, Pagina, Palabra, Rect, TipoBloque, Tramo, tramos_parrafo};
 use slint::{Image, ModelRc, Rgb8Pixel, SharedPixelBuffer, StyledText, VecModel};
 
@@ -62,7 +62,7 @@ pub fn marcos(p: &Pagina, elegido: Option<&str>) -> Vec<Marco> {
 
 pub fn dudas(p: &Pagina) -> Vec<Marco> {
     let con_texto = p.bloques.iter().filter(|b| b.tipo != TipoBloque::Imagen);
-    con_texto.flat_map(Bloque::palabras).filter(|w| es_dudosa(w)).map(|w| marco("", &w.caja, 0, "", false)).collect()
+    con_texto.flat_map(Bloque::palabras).filter(|w| w.es_dudosa()).map(|w| marco("", &w.caja, 0, "", false)).collect()
 }
 
 /// Escapa los signos que en Markdown tienen significado.
@@ -115,7 +115,7 @@ pub fn contexto(l: &Linea, palabra: usize) -> StyledText {
 }
 
 fn con_dudas(tramos: &[Tramo], negrita: bool) -> StyledText {
-    con_marcas(tramos, negrita, |_, w| es_dudosa(w))
+    con_marcas(tramos, negrita, |_, w| w.es_dudosa())
 }
 
 /// Lo que está elegido en la página.
