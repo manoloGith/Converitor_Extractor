@@ -179,6 +179,25 @@ fn vuelve_a_leer_solo_lo_dudoso() {
     assert_eq!((r.campos[1].valor.as_str(), r.campos[1].estado), ("2026-03-14", Estado::Correcto));
 }
 
+/// Al releer un dato más largo que el de la muestra, el recorte lo abarca entero.
+#[test]
+fn releer_no_corta_un_dato_largo() {
+    let (_, p) = muestra();
+    let mut otra = factura(1, "María del Carmen Ordóñez", "02/01/2025", "1,00 €", 300.0);
+    let palabras = |p: &mut Pagina, f: &dyn Fn(&mut Palabra)| p.bloques.iter_mut().flat_map(|b| &mut b.lineas).flat_map(|l| &mut l.palabras).for_each(f);
+    palabras(&mut otra, &|w| if w.texto == "María" { w.confianza = 0.6 });
+    let mut buena = otra.clone();
+    palabras(&mut buena, &|w| w.confianza = 0.95);
+    let r = p.extraer_con(&documento("mala.pdf", vec![otra]), &mut |_, zona| {
+        let lineas = buena.bloques.iter().flat_map(|b| b.lineas.clone()).filter_map(|mut l| {
+            l.palabras.retain(|w| zona.contiene(w.caja.centro()));
+            (!l.palabras.is_empty()).then_some(l)
+        });
+        Some(lineas.collect())
+    });
+    assert_eq!((r.campos[0].valor.as_str(), r.campos[0].estado), ("María del Carmen Ordóñez", Estado::Correcto));
+}
+
 #[test]
 fn releer_una_tabla_no_le_quita_columnas() {
     let tabla = |filas: &[&[&str]], confianza, estado| Valor {

@@ -1,11 +1,12 @@
 //! Operaciones de imagen: inclinación, giros y líneas dibujadas.
 
+use serde::{Deserialize, Serialize};
 use crate::redondas::buscar_redondas;
 use ce_modelo::{Control, Enderezado, Rect, TipoControl};
 use image::{GrayImage, Rgb, RgbImage, imageops};
 
 /// Línea recta dibujada en la página: borde de tabla, subrayado o separador.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Segmento {
     pub horizontal: bool,
     /// Coordenada fija: `y` si es horizontal, `x` si es vertical.

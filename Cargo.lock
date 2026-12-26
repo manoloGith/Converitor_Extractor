@@ -974,6 +974,7 @@ version = "0.1.0"
 dependencies = [
  "ce-aprendizaje",
  "ce-campos",
+ "ce-estructura",
  "ce-exportar",
  "ce-modelo",
  "ce-nucleo",
@@ -1015,6 +1016,7 @@ dependencies = [
  "ce-ocr",
  "image",
  "oar-ocr",
+ "serde",
  "thiserror 2.0.24",
 ]
 

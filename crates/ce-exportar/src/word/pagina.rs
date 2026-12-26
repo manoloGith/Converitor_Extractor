@@ -216,6 +216,10 @@ fn en_filas(v: &PaginaVista, columnas: &[Vec<usize>]) -> Option<(usize, Vec<Line
     if filas.windows(2).any(|f| f[1].0 - f[0].0 < 0.8 * f[1].1) {
         return None;
     }
+    // Dos textos casi pegados no se separarían con un tabulador.
+    if filas.iter().any(|f| f.2.iter().any(|l| f.2.iter().any(|m| m.caja.x > l.caja.x && m.caja.x - l.caja.derecha() < 2.6 * f.1))) {
+        return None;
+    }
     let unir = |(base, _, lineas): (f32, f32, Vec<Linea>)| {
         let mut palabras: Vec<Palabra> = lineas.into_iter().flat_map(|l| l.palabras).collect();
         palabras.sort_by(|a, b| a.caja.x.total_cmp(&b.caja.x));

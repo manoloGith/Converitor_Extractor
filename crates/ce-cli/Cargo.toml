@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 ce-modelo.workspace = true
+ce-estructura.workspace = true
 ce-nucleo.workspace = true
 ce-campos.workspace = true
 serde_json.workspace = true

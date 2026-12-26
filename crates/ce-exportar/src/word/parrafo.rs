@@ -223,7 +223,8 @@ fn huecos(l: &Linea) -> Vec<usize> {
     let hueco = |i: usize| l.palabras[i].caja.x - l.palabras[i - 1].caja.derecha();
     let mayor = (1..l.palabras.len()).map(hueco).fold(0.0, f32::max);
     // Si todos son grandes y parecidos, es un renglón justificado con pocas palabras.
-    if l.palabras.len() > 2 && (1..l.palabras.len()).all(|i| hueco(i) > 0.5 * mayor) {
+    // Los datos de los recuadros de un formulario también, pero están mucho más lejos.
+    if l.palabras.len() > 2 && mayor < 6.0 * tamano(l) && (1..l.palabras.len()).all(|i| hueco(i) > 0.5 * mayor) {
         return Vec::new();
     }
     let limite = 2.5 * tamano(l);

@@ -79,6 +79,23 @@ fn factura_con_tabla_de_bordes() {
     });
 }
 
+/// Un formulario relleno con párrafos entre los recuadros: el texto no es una imagen,
+/// los recuadros no son una tabla y se lee por filas.
+#[test]
+#[ignore = "necesita los modelos"]
+fn formulario_relleno_con_parrafos() {
+    comprobar("ayuda", |doc| {
+        assert!(bloques(doc, TipoBloque::Imagen).is_empty());
+        assert!(bloques(doc, TipoBloque::Tabla).is_empty());
+        // «Íñiguez» pierde las tildes en el escaneado: la etiqueta de encima las toca.
+        contiene(doc, &["Begoña", "guez", "12345678Z", "600000222", "Zaragoza", "11223344B"]);
+        contiene(doc, &["divorciada o separada legalmente", "excluidas las exentas", "DECLARO", "14 de octubre de 2026", "Firma del interesado"]);
+        let t = doc.texto();
+        let orden = ["Begoña", "guez", "Peña", "12345678Z", "600000222", "Zaragoza", "La persona solicitante", "11223344B", "DECLARO"].map(|x| t.find(x));
+        assert!(orden.is_sorted(), "{t}");
+    });
+}
+
 #[test]
 #[ignore = "necesita los modelos"]
 fn formulario_con_celdas_unidas() {
