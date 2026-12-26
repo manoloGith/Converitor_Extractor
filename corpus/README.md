@@ -18,6 +18,8 @@ el SHA-256 de cada archivo y, si se repite, solo baja lo que falta.
 | --- | --- |
 | `indice.csv` | 1000 PDF (6555 páginas) cuyas páginas son imágenes, de 1 a 40 páginas |
 | `indice_texto_roto.csv` | 31 PDF, no necesariamente escaneados, cuyo texto digital sale ilegible al extraerlo |
+| `estructura.json` | 100 páginas con sus títulos, columnas y tablas revisados a mano: 60 para ajustar y 40 para medir |
+| `titulos.json` | 69 páginas más con los títulos revisados, para entrenar |
 | `descargar.py` | Descarga y verificación |
 
 Los índices son CSV en UTF-8 con BOM, separados por comas.
@@ -47,6 +49,8 @@ Los índices son CSV en UTF-8 con BOM, separados por comas.
 - Las etiquetas y el tipo son **automáticos**: se miró la primera página y, si la
   hay, una intermedia. Sirven para filtrar, no como verdad de referencia; hay
   errores, sobre todo entre tablas con y sin bordes.
+- `estructura.json` y `titulos.json` solo llevan posiciones, sin texto. Los revisó
+  una sola vez Claude mirando las páginas, así que puede haber algún error.
 - Ningún PDF tiene transcripción revisada. `capa_ocr_previa` y
   `confianza_ocr_referencia` vienen de otros OCR y pueden contener fallos.
 - Parte de los PDF son imágenes digitales (al menos los 100 clasificados como

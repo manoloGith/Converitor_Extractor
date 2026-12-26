@@ -125,17 +125,80 @@ pub fn enderezar(imagen: RgbImage, giro: Enderezado) -> RgbImage {
 
 /// Busca las líneas rectas de la página. El resultado va en píxeles.
 pub fn buscar_segmentos(imagen: &RgbImage, ppp: f32) -> Vec<Segmento> {
-    let tinta = Tinta::nueva(&imageops::grayscale(imagen));
-    let mut segmentos = en_direccion(&tinta, true, ppp);
-    segmentos.extend(en_direccion(&tinta, false, ppp));
+    let gris = imageops::grayscale(imagen);
+    let tinta = Tinta::nueva(&gris);
+    let mut segmentos = Vec::new();
+    for horizontal in [true, false] {
+        let seguidos = en_direccion(&gris, &tinta, horizontal, false, ppp);
+        // Los puntos de una línea también se ven como línea seguida donde están más juntos.
+        let cerca = ppp * 0.03;
+        let nueva = |p: &Segmento| {
+            !seguidos.iter().any(|s| (s.posicion - p.posicion).abs() < cerca && s.desde < p.hasta && p.desde < s.hasta)
+        };
+        segmentos.extend(en_direccion(&gris, &tinta, horizontal, true, ppp).into_iter().filter(nueva));
+        segmentos.extend(seguidos);
+    }
     segmentos
 }
 
-fn en_direccion(tinta: &Tinta, horizontal: bool, ppp: f32) -> Vec<Segmento> {
+/// Cuánto más oscura es una línea que lo que tiene a los lados, en desviaciones típicas.
+///
+/// En una trama de puntos o un fondo sucio salen alineaciones casuales que apenas se
+/// distinguen de su alrededor. `linea` da la posición de la línea en cada punto.
+fn contraste(gris: &GrayImage, horizontal: bool, (desde, hasta): (usize, usize), linea: &dyn Fn(f32) -> f32, separacion: f32) -> f32 {
+    // Media y desviación de los píxeles que van en paralelo a la línea, a esa distancia.
+    let tira = |distancia: f32| {
+        let (mut n, mut suma, mut cuadrados) = (0.0f32, 0.0, 0.0);
+        for a in desde..hasta {
+            let b = (linea(a as f32) + distancia).round();
+            let (x, y) = if horizontal { (a as f32, b) } else { (b, a as f32) };
+            if x >= 0.0 && y >= 0.0 && x < gris.width() as f32 && y < gris.height() as f32 {
+                let v = f32::from(gris.get_pixel(x as u32, y as u32)[0]);
+                (n, suma, cuadrados) = (n + 1.0, suma + v, cuadrados + v * v);
+            }
+        }
+        let media = suma / n.max(1.0);
+        (media, (cuadrados / n.max(1.0) - media * media).max(0.0).sqrt())
+    };
+    let oscura = (-1..=1).map(|d| tira(d as f32).0).fold(f32::MAX, f32::min);
+    // Basta con distinguirse por un lado: el borde de una franja oscura solo es claro por fuera.
+    let (antes, despues) = (tira(-separacion), tira(separacion));
+    let (claro, desviacion) = if antes.0 > despues.0 { antes } else { despues };
+    (claro - oscura) / desviacion.max(4.0)
+}
+
+/// Si las rayas o los puntos se repiten siempre a la misma distancia.
+fn es_regular(tinta: impl Iterator<Item = bool>) -> bool {
+    let mut antes = false;
+    let mut inicios = Vec::new();
+    for (i, hay) in tinta.enumerate() {
+        if hay && !antes {
+            inicios.push(i);
+        }
+        antes = hay;
+    }
+    let pasos: Vec<f32> = inicios.windows(2).map(|w| (w[1] - w[0]) as f32).collect();
+    // El paso puede no ser un número entero de píxeles, y al escanear se borra algún punto.
+    let con_paso = |paso: f32| {
+        let vale = |p: &&f32| (1..=8).any(|k| (**p - k as f32 * paso).abs() <= 0.6);
+        pasos.iter().filter(vale).count() * 100 >= pasos.len() * 75
+    };
+    pasos.len() >= 6 && (8..=48).any(|cuartos| con_paso(cuartos as f32 / 4.0))
+}
+
+fn en_direccion(gris: &GrayImage, tinta: &Tinta, horizontal: bool, punteadas: bool, ppp: f32) -> Vec<Segmento> {
     let (largo, grosor) = if horizontal { (tinta.ancho, tinta.alto) } else { (tinta.alto, tinta.ancho) };
     let en = |a: usize, b: usize| if horizontal { tinta.en(a, b) } else { tinta.en(b, a) };
     // Un borde vertical puede medir solo lo que una fila; uno horizontal es más largo.
-    let minimo = (ppp * if horizontal { 0.3 } else { 0.16 }) as usize;
+    let minimo = match (horizontal, punteadas) {
+        (true, false) => 0.3,
+        (true, true) => 0.9,
+        (false, false) => 0.16,
+        (false, true) => 0.2,
+    };
+    let minimo = (ppp * minimo) as usize;
+    // De una línea punteada se ve más o menos la mitad.
+    let visible = if punteadas { 40..92 } else { 92..101 };
     let hueco_maximo = (ppp * 0.02).ceil() as usize;
     let grosor_maximo = (ppp * 0.05).ceil() as usize;
 
@@ -155,7 +218,8 @@ fn en_direccion(tinta: &Tinta, horizontal: bool, ppp: f32) -> Vec<Segmento> {
             } else if let Some(i) = inicio
                 && (a == largo || a - fin > hueco_maximo)
             {
-                if fin - i >= minimo && tinta_real * 100 >= (fin - i) * 92 {
+                let largo = fin - i;
+                if largo >= minimo && visible.contains(&(tinta_real * 100 / largo).min(100)) {
                     match abiertas.iter_mut().find(|t| t.sigue(b, i, fin, hueco_maximo)) {
                         Some(t) => t.tramos.push((b, i, fin)),
                         None => abiertas.push(Traza { tramos: vec![(b, i, fin)] }),
@@ -185,6 +249,7 @@ fn en_direccion(tinta: &Tinta, horizontal: bool, ppp: f32) -> Vec<Segmento> {
             let larga = (hasta - desde) as f32 > ppp;
             let separacion = (ppp * 0.025).ceil() as usize + 1;
             let recta = t.recta();
+            let medio = recta((desde + hasta) as f32 / 2.0);
             let ocupacion = |signo: f32| {
                 let lado = |a: usize| recta(a as f32) + signo * (separacion + area / (hasta - desde) / 2) as f32;
                 let con_tinta = (desde..hasta)
@@ -192,9 +257,23 @@ fn en_direccion(tinta: &Tinta, horizontal: bool, ppp: f32) -> Vec<Segmento> {
                 con_tinta.count() as f32 / (hasta - desde) as f32
             };
             let (antes, despues) = (ocupacion(-1.0), ocupacion(1.0));
-            (larga || (antes.min(despues) < 0.2 && antes.max(despues) < 0.6)).then(|| Segmento {
+            // Los puntos de una línea punteada solo se distinguen del texto si no hay nada al lado.
+            let limpia = if punteadas {
+                let regular = |linea: &dyn Fn(f32) -> f32| {
+                    es_regular((desde..hasta).map(|a| {
+                        let b = linea(a as f32).round();
+                        (-1..=1).map(|d| b + d as f32).any(|b| b >= 0.0 && (b as usize) < grosor && en(a, b as usize))
+                    }))
+                };
+                antes.max(despues) < 0.05 && (regular(&recta) || regular(&|_| medio))
+            } else {
+                larga || (antes.min(despues) < 0.2 && antes.max(despues) < 0.6)
+            };
+            // Las letras pegadas pueden torcer la recta: se prueba también sin inclinación.
+            let contraste = |linea: &dyn Fn(f32) -> f32| contraste(gris, horizontal, (desde, hasta), linea, separacion as f32);
+            (limpia && contraste(&|_| medio).max(contraste(&recta)) > 0.9).then_some(Segmento {
                 horizontal,
-                posicion: recta((desde + hasta) as f32 / 2.0),
+                posicion: medio,
                 desde: desde as f32,
                 hasta: hasta as f32,
             })
@@ -510,5 +589,24 @@ mod pruebas {
         let s = buscar_segmentos(&im, 200.0);
         assert_eq!(s.len(), 1, "{s:?}");
         assert!(s[0].hasta - s[0].desde > 1080.0);
+    }
+
+    #[test]
+    fn encuentra_lineas_punteadas_y_no_un_fondo_con_trama() {
+        let mut im = RgbImage::from_pixel(800, 300, Rgb([245; 3]));
+        for x in (50..700).filter(|x| x % 5 < 2) {
+            im.put_pixel(x, 100, Rgb([70; 3]));
+        }
+        let s = buscar_segmentos(&im, 200.0);
+        assert_eq!(s.len(), 1, "{s:?}");
+        assert!(s[0].horizontal && (s[0].posicion - 100.0).abs() <= 1.0 && s[0].hasta - s[0].desde > 640.0);
+
+        // Trama densa, con pocos píxeles más oscuros sin orden.
+        let mut azar = 7u32;
+        let trama = RgbImage::from_fn(800, 300, |_, _| {
+            azar = azar.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            Rgb([if (azar >> 16).is_multiple_of(3) { 130 } else { 225 }; 3])
+        });
+        assert!(buscar_segmentos(&trama, 200.0).is_empty());
     }
 }
