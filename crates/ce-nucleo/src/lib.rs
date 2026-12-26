@@ -19,6 +19,7 @@ mod zonas;
 
 use ce_aprendizaje::Perfil;
 use ce_campos::{Plantilla, Registro};
+use ce_estructura::firmas::buscar_firmas;
 use ce_estructura::imagen::{buscar_casillas, buscar_segmentos, enderezar, estimar_inclinacion};
 use ce_estructura::{DetectorDocLayout, DetectorZonas, EntradaPagina, SinDetector, Zona, completar_controles, cenir, esta_leido, fila_mas_clara, franja_de_letras, montar, renglones_sin_leer, revisar_titulos};
 use ce_modelo::{Control, Documento, Enderezado, OrigenTexto, Pagina, Palabra, Rect, TipoBloque, VERSION_FORMATO};
@@ -171,7 +172,7 @@ impl Nucleo {
         if self.ocr.get().is_none() {
             ce_ocr::iniciar(&self.config.carpeta)?;
             // Si otro hilo se ha adelantado, se usa el suyo.
-            let _ = self.ocr.set(Box::new(MotorPaddle::nuevo(&self.modelos(), self.config.hilos)?));
+            let _ = self.ocr.set(Box::new(MotorPaddle::nuevo(&self.modelos(), self.config.hilos, self.config.consumo == Consumo::Normal)?));
         }
         Ok(self.ocr.get().expect("se acaba de crear").as_ref())
     }
@@ -268,6 +269,7 @@ impl Nucleo {
         if perfil.aplicar(doc) {
             ce_estructura::numerar(doc);
         }
+        ce_campos::comprobar(doc);
         let Some(ruta) = &self.config.perfil else { return Ok(()) };
         // El texto digital está bien escrito: sirve de vocabulario para el OCR.
         let digitales = doc.paginas.iter().filter(|p| p.origen == OrigenTexto::Digital);
@@ -397,14 +399,21 @@ impl Nucleo {
         let a_puntos = 1.0 / escala;
         let Reconocida { entrada, imagen, giro, origen, mut controles } = self.reconocer(pagina, op)?;
         let (ancho, alto, segmentos) = (entrada.ancho, entrada.alto, entrada.segmentos.clone());
+        // En una página digital, una firma solo puede venir en una imagen.
+        let digital = matches!(origen, OrigenTexto::Digital | OrigenTexto::Mixto);
+        let con_firmas = if digital { entrada.imagenes.clone() } else { vec![Rect { x: 0.0, y: 0.0, ancho, alto }] };
         let montada = montar(entrada);
         let mut bloques = montada.bloques;
         // En un PDF digital, la negrita y el tamaño exactos ya se han tenido en cuenta.
-        if self.config.corregir && !matches!(origen, OrigenTexto::Digital | OrigenTexto::Mixto) {
+        if self.config.corregir && !digital {
             revisar_titulos(&mut bloques, &imagen, escala);
         }
         let casillas = buscar_casillas(&imagen, escala * 72.0).into_iter().map(|c| Control { caja: c.caja.escalar(a_puntos), ..c });
         completar_controles(&mut controles, casillas, &segmentos, &bloques, ancho);
+        if !con_firmas.is_empty() && !bloques.is_empty() {
+            let firmas = buscar_firmas(&imagen, escala, &bloques, &segmentos);
+            controles.extend(firmas.into_iter().filter(|f| con_firmas.iter().any(|i| f.caja.dentro_de(i) > 0.7)));
+        }
         let mut pagina = Pagina { numero, ancho, alto, origen, enderezado: giro, columnas: montada.columnas, bloques, controles, error: None };
         if self.config.corregir {
             let aprendidas = self.perfil().zonas_para(&pagina);
@@ -537,8 +546,9 @@ impl Nucleo {
         let en_su_sitio = |p: Palabra| {
             let caja = p.caja.escalar(escala);
             let centro = caja.centro().1;
-            let (_, _, dx, dy) = *sitios.iter().find(|(y0, y1, ..)| centro >= *y0 && centro <= *y1)?;
-            let caja = Rect { x: caja.x + dx, y: caja.y + dy, ..caja };
+            let (y0, y1, dx, dy) = *sitios.iter().find(|(y0, y1, ..)| centro >= *y0 && centro <= *y1)?;
+            // El detector da cajas altas, que se salen del recorte.
+            let caja = Rect::desde_bordes(caja.x + dx, caja.y.max(y0) + dy, caja.derecha() + dx, caja.abajo().min(y1) + dy);
             let valida = !leidas.iter().any(|l| esta_leido(&caja, l));
             valida.then(|| Palabra { caja: caja.escalar(1.0 / escala), ..p })
         };

@@ -2,7 +2,7 @@
 
 use crate::{BloqueVista, CeldaVista, Marco};
 use ce_edicion::{Sitio, texto_editable};
-use ce_modelo::{Alineacion, Bloque, Linea, Pagina, Palabra, Rect, TipoBloque, Tramo, tramos_parrafo};
+use ce_modelo::{Alineacion, Bloque, Linea, Pagina, Palabra, Rect, TipoBloque, TipoControl, Tramo, tramos_parrafo};
 use slint::{Image, ModelRc, Rgb8Pixel, SharedPixelBuffer, StyledText, VecModel};
 
 /// Mismo orden que `Estilo.tipos` en la interfaz.
@@ -28,6 +28,8 @@ pub const NOMBRES: [&str; 12] = [
 pub const TIPO_CAMPO: i32 = 100;
 /// Color de una zona de la que aún no se sabe qué es.
 pub const TIPO_ZONA: i32 = 101;
+/// El de las firmas.
+const FIRMA: i32 = 102;
 
 pub fn numero_de_tipo(t: TipoBloque) -> i32 {
     TIPOS.iter().position(|x| *x == t).unwrap_or(1) as i32
@@ -65,6 +67,12 @@ pub fn marcos(p: &Pagina, elegido: Option<&str>) -> Vec<Marco> {
 pub fn dudas(p: &Pagina) -> Vec<Marco> {
     let con_texto = p.bloques.iter().filter(|b| b.tipo != TipoBloque::Imagen);
     con_texto.flat_map(Bloque::palabras).filter(|w| w.es_dudosa()).map(|w| marco("", &w.caja, 0, "", false)).collect()
+}
+
+/// Firmas encontradas en la página.
+pub fn firmas(p: &Pagina) -> Vec<Marco> {
+    let firmas = p.controles.iter().filter(|c| c.tipo == TipoControl::Firma);
+    firmas.map(|c| marco("", &c.caja, FIRMA, "Firma", false)).collect()
 }
 
 /// Escapa los signos que en Markdown tienen significado.
@@ -237,7 +245,7 @@ mod pruebas {
         let raros = "*uno* _dos_ <b>tres</b> 1. # cinco [a](b) \\ `x` & $ ~~z~~ 5€ «ñ» - |";
         let palabras = raros
             .split(' ')
-            .map(|t| Palabra { texto: t.into(), caja: Rect::default(), confianza: 0.5, estilo: None, texto_ocr: None })
+            .map(|t| Palabra { texto: t.into(), caja: Rect::default(), confianza: 0.5, estilo: None, texto_ocr: None, lecturas: vec![] })
             .collect();
         let l = Linea { caja: Rect::default(), palabras };
         let mut md = String::new();

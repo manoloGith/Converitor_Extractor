@@ -48,7 +48,7 @@ target\release\converitor preparar
 target\release\converitor-app
 ```
 
-`preparar` descarga una sola vez las bibliotecas y los modelos (unos 210 MB) en
+`preparar` descarga una sola vez las bibliotecas y los modelos (unos 225 MB) en
 la carpeta `runtime`, y comprueba que son los correctos. Es lo único que usa
 internet. Con Python, `python herramientas/empaquetar.py` prepara en `dist` la
 carpeta portable de Windows.
@@ -76,7 +76,7 @@ Opciones útiles (`converitor analizar --help` las muestra todas):
 | Opción | Para qué |
 | --- | --- |
 | `-p 1,3,5-8` | Analizar solo unas páginas |
-| `--consumo ligero` | Equipos con poca memoria: usa un modelo de estructura de 5 MB en vez de 131 |
+| `--consumo ligero` | Equipos con poca memoria: usa un modelo de estructura de 5 MB en vez de 131 y no repasa los renglones dudosos |
 | `--consumo minimo` | Sin modelo de estructura, solo geometría |
 | `--hilos 1` | Limitar la CPU. Por defecto usa la mitad de los núcleos, hasta 4 |
 | `--forzar-ocr` | Leer la imagen aunque el PDF ya tenga texto |
@@ -113,7 +113,10 @@ converitor plantilla solicitud.pdf --formulario --zona "1:60,520,480,30:Observac
 ```
 
 - Los tipos son `texto`, `numero`, `importe`, `fecha`, `nif`, `iban`, `telefono`,
-  `correo`, `tabla` y `casilla`, que vale «Sí» o «No».
+  `correo`, `tabla`, `casilla` y `firma`. Los dos últimos valen «Sí» o «No»: de una
+  firma se dice si está, no de quién es.
+- Un recuadro sobre varias casillas redondas da la opción marcada. En una hoja de
+  respuestas sale un campo por pregunta.
 - La salida puede ser `.xlsx`, `.csv` o `.json`, con una fila por documento. Lo
   que haya que revisar va marcado y con el motivo.
 - Con varias plantillas, se usa en cada PDF la que más se parece. Si no se parece
@@ -148,7 +151,11 @@ dudas. No hace falta tener Office.
 
 El núcleo lleva una IA pequeña que corrige los errores del OCR. Viene entrenada
 con palabras revisadas a mano de PDF escaneados reales, y sigue aprendiendo de
-tus correcciones. En la aplicación basta con corregir; desde la consola:
+tus correcciones. Antes de cambiar una palabra mira qué otras lecturas veía posibles
+el OCR, si están en el diccionario, qué palabras tiene al lado y si el documento
+pone las tildes. Si no lo ve claro no la cambia, la señala para repasarla.
+
+En la aplicación basta con corregir; desde la consola:
 
 1. Analiza un PDF.
 2. Copia `documento.json`, corrige en la copia los campos `texto` o `tipo`, y
@@ -161,8 +168,11 @@ otros escaneados. Para reconocerlos guarda algunas palabras impresas de la pági
 
 Aprende al momento, sin tarjeta gráfica. Lo tuyo se guarda en
 `%LOCALAPPDATA%\Converitor\aprendizaje.json` y no sale del equipo. Cuando cambia
-una palabra, conserva la lectura original en `texto_ocr`. Nunca cambia una
-palabra que lleve cifras: un importe o un NIF los tiene que decidir una persona.
+una palabra, conserva la lectura original en `texto_ocr`. Nunca cambia una cifra
+por parecido: un importe lo tiene que decidir una persona.
+
+Los NIF, los IBAN y las fechas se comprueban aparte. Si no cuadran se prueba con las
+otras lecturas del OCR, y solo se corrige con una que cuadre; si no la hay, se señalan.
 
 ## Usarlo desde otro programa
 
@@ -219,7 +229,9 @@ lista de 1000 PDF reales y el programa para descargarlos están en
 
 ## Licencia
 
-[MIT](LICENSE), salvo el vocabulario de `ce-aprendizaje`, que es CC BY-SA 4.0.
+[MIT](LICENSE), salvo los datos del español de `ce-aprendizaje`: el diccionario es
+MPL 1.1, y el vocabulario y las parejas de palabras, CC BY-SA 4.0. Su origen está en
+[su licencia](crates/ce-aprendizaje/datos/LICENCIA.md).
 
 ## Componentes de terceros
 
@@ -230,4 +242,6 @@ lista de 1000 PDF reales y el programa para descargarlos están en
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) | MIT |
 | Modelos de [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), convertidos por [oar-ocr](https://github.com/GreatV/oar-ocr) | Apache 2.0 |
 | Vocabulario de [wordfreq](https://github.com/rspeer/wordfreq) | [CC BY-SA 4.0](crates/ce-aprendizaje/datos/LICENCIA.md) |
+| Diccionario español [RLA-ES](https://github.com/sbosio/rla-es) | [MPL 1.1](crates/ce-aprendizaje/datos/LICENCIA.md) |
+| Parejas de palabras contadas en la legislación del [BOE](https://www.boe.es/datosabiertos/) y en [Wikipedia](https://es.wikipedia.org) | [CC BY-SA 4.0](crates/ce-aprendizaje/datos/LICENCIA.md) |
 | [Slint](https://slint.dev) | [Royalty-free 2.0](https://slint.dev/terms-and-conditions) |

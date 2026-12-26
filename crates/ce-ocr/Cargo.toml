@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 ce-modelo.workspace = true
 image.workspace = true
+ndarray.workspace = true
 oar-ocr.workspace = true
 ort.workspace = true
 thiserror.workspace = true

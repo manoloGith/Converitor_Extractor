@@ -75,6 +75,7 @@ mod pruebas {
             confianza: 1.0,
             estilo: None,
             texto_ocr: None,
+            lecturas: vec![],
         };
         let lineas = agrupar_en_lineas(vec![
             palabra(0.0, 0.0, 150.0),

@@ -19,6 +19,8 @@ pub enum TipoCampo {
     Correo,
     /// Casilla de un formulario: `Sí` o `No`.
     Casilla,
+    /// Sitio para firmar: `Sí` si hay una firma, `No` si no. No dice de quién es.
+    Firma,
     /// Filas y columnas de una tabla.
     Tabla,
 }
@@ -33,15 +35,15 @@ pub struct Interpretado {
 }
 
 const VARIOS: &str = "hay más de un dato de este tipo en el recuadro";
-const CORREGIDO: &str = "se han cambiado letras por cifras parecidas";
+pub(crate) const CORREGIDO: &str = "se han cambiado letras por cifras parecidas";
 const AMBIGUO: &str = "no está claro si la coma separa miles o decimales";
 const CONTROL: &str = "la letra o el dígito de control no coincide";
-const DIA_MES: &str = "el día y el mes parecen cambiados de orden";
+pub(crate) const DIA_MES: &str = "el día y el mes parecen cambiados de orden";
 
 impl TipoCampo {
-    pub const TODOS: [TipoCampo; 10] = [
+    pub const TODOS: [TipoCampo; 11] = [
         Self::Texto, Self::Numero, Self::Importe, Self::Fecha, Self::Nif, Self::Iban, Self::Telefono, Self::Correo,
-        Self::Casilla, Self::Tabla,
+        Self::Casilla, Self::Firma, Self::Tabla,
     ];
 
     /// Nombre para mostrar.
@@ -56,6 +58,7 @@ impl TipoCampo {
             Self::Telefono => "Teléfono",
             Self::Correo => "Correo electrónico",
             Self::Casilla => "Casilla",
+            Self::Firma => "Firma",
             Self::Tabla => "Tabla",
         }
     }
@@ -67,7 +70,7 @@ impl TipoCampo {
             Self::Fecha | Self::Telefono => 6,
             Self::Iban => 9,
             Self::Correo => 3,
-            Self::Casilla => 1,
+            Self::Casilla | Self::Firma => 1,
             Self::Texto | Self::Tabla => usize::MAX,
         }
     }
@@ -77,6 +80,10 @@ impl TipoCampo {
         if matches!(self, Self::Texto | Self::Tabla) {
             let valor = texto.trim();
             return (!valor.is_empty()).then(|| Interpretado { valor: valor.into(), aviso: None });
+        }
+        if self == Self::Firma {
+            // Lo que se lee sobre una firma son garabatos.
+            return None;
         }
         if self == Self::Casilla {
             return marca(texto).map(|si| Interpretado { valor: if si { "Sí" } else { "No" }.into(), aviso: None });
@@ -122,7 +129,7 @@ impl TipoCampo {
     pub(crate) fn exacto(self, texto: &str) -> Option<Interpretado> {
         let texto = texto.trim_end_matches(['.', ',', ';', ':']).trim_start_matches([':', ';', ',', '.', '=']).trim();
         match self {
-            Self::Texto | Self::Tabla | Self::Casilla => None,
+            Self::Texto | Self::Tabla | Self::Casilla | Self::Firma => None,
             Self::Numero | Self::Importe => numero(texto, self == Self::Importe),
             Self::Fecha => fecha(texto),
             Self::Nif => nif(texto),
@@ -156,7 +163,7 @@ fn es_dinero(texto: &str) -> bool {
 }
 
 /// Cifra que el OCR confunde con una letra.
-fn a_cifra(c: char) -> Option<char> {
+pub(crate) fn a_cifra(c: char) -> Option<char> {
     Some(match c {
         '0'..='9' => c,
         'O' | 'o' | 'D' | 'Q' => '0',
@@ -261,7 +268,7 @@ const MESES: [&str; 12] = [
     "diciembre",
 ];
 
-fn mes(palabra: &str) -> Option<u32> {
+pub(crate) fn mes(palabra: &str) -> Option<u32> {
     let c = clave(palabra);
     if c == "setiembre" || c == "set" || c == "sept" {
         return Some(9);

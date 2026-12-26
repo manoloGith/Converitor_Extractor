@@ -38,7 +38,7 @@ pub struct Pagina {
     pub columnas: u32,
     /// Bloques en orden de lectura.
     pub bloques: Vec<Bloque>,
-    /// Casillas, huecos y campos para rellenar.
+    /// Casillas, huecos y campos para rellenar, y firmas.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub controles: Vec<Control>,
     /// Motivo por el que la página no se pudo analizar.
@@ -56,6 +56,7 @@ pub struct Control {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub nombre: String,
     /// Lo escrito en un campo rellenable. El de un hueco impreso está en los bloques.
+    /// En un círculo impreso, la letra que lleva dentro: «A» en «Ⓐ Ⓑ Ⓒ».
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub valor: String,
     #[serde(default)]
@@ -71,10 +72,13 @@ pub enum TipoControl {
     Texto,
     /// Casilla que se marca, rellenable o impresa.
     Casilla,
-    /// Opción de un grupo en el que solo se elige una.
+    /// Opción de un grupo en el que solo se elige una, rellenable o impresa. Las
+    /// impresas son las casillas redondas y no llevan nombre.
     Opcion,
     /// Línea o recuadro impreso donde se escribe.
     Hueco,
+    /// Firma hecha a mano, o su imagen. Se sabe que está, no de quién es.
+    Firma,
 }
 
 /// De dónde sale el texto de una página.
@@ -168,6 +172,18 @@ pub struct Palabra {
     /// Lo que leyó el OCR, si el aprendizaje cambió la palabra.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub texto_ocr: Option<String>,
+    /// Otras lecturas posibles según el OCR, de más a menos probable. Sirven para
+    /// corregirla al terminar el análisis y no se guardan.
+    #[serde(skip)]
+    pub lecturas: Vec<Lectura>,
+}
+
+/// Otra forma de leer una palabra.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lectura {
+    pub texto: String,
+    /// Logaritmo natural de cuánto más probable es que la elegida. Casi siempre es negativo.
+    pub ventaja: f32,
 }
 
 /// Estilo de letra. Solo se conoce con certeza en texto digital.
@@ -396,8 +412,12 @@ impl Bloque {
 
     /// Recorre todas las palabras del bloque, incluidas las de la tabla.
     pub fn palabras(&self) -> impl Iterator<Item = &Palabra> {
-        let celdas = self.tabla.iter().flat_map(|t| &t.celdas).flat_map(|c| &c.lineas);
-        self.lineas.iter().chain(celdas).flat_map(|l| &l.palabras)
+        self.todas_las_lineas().flat_map(|l| &l.palabras)
+    }
+
+    /// Recorre todas las líneas del bloque, incluidas las de la tabla.
+    pub fn todas_las_lineas(&self) -> impl Iterator<Item = &Linea> {
+        self.lineas.iter().chain(self.tabla.iter().flat_map(|t| &t.celdas).flat_map(|c| &c.lineas))
     }
 }
 
@@ -478,6 +498,7 @@ mod pruebas {
                 confianza: 1.0,
                 estilo: None,
                 texto_ocr: None,
+                lecturas: vec![],
             })
             .collect();
         Linea { caja: Rect::default(), palabras }
