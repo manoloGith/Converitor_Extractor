@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Mide el acierto de la estructura con las páginas revisadas a mano.
 
-Uso: medir_estructura.py CARPETA_DE_ANALISIS [--detalle] [--lista]
+Uso: medir_estructura.py CARPETA_DE_ANALISIS [--detalle] [--lista] [--titulos]
 
 `CARPETA_DE_ANALISIS` es la salida del ejemplo `estructura` de ce-nucleo. Con
 `--lista` escribe las páginas que hay que analizar, en el formato de ese ejemplo.
+Con `--titulos` usa las páginas de `corpus/titulos.json`, que solo sirven para eso.
 
 - Títulos: uno está acertado si el 70 % de sus palabras salen como título, y uno
   sobra si menos de la mitad de sus palabras son de un título de verdad.
@@ -17,7 +18,7 @@ import argparse
 import json
 from pathlib import Path
 
-VERDAD = Path(__file__).parent.parent / "corpus" / "estructura.json"
+CORPUS = Path(__file__).parent.parent / "corpus"
 
 
 def caja(c):
@@ -143,8 +144,12 @@ def main():
     a.add_argument("analisis", type=Path, nargs="?")
     a.add_argument("--detalle", action="store_true", help="fallos de cada página de ajuste")
     a.add_argument("--lista", action="store_true")
+    a.add_argument("--titulos", action="store_true", help="mide solo los títulos, con titulos.json")
     a = a.parse_args()
-    verdad = json.loads(VERDAD.read_text())
+    verdad = json.loads((CORPUS / ("titulos.json" if a.titulos else "estructura.json")).read_text())
+    if a.titulos:
+        nada = {"grupo": "todas", "columnas": None, "tablas": [], "tablas_dudosas": []}
+        verdad = [nada | v for v in verdad]
     if a.lista:
         print("\n".join(f"{v['archivo']} {v['pagina']}" for v in verdad))
         return
@@ -152,17 +157,20 @@ def main():
     for i, v in enumerate(verdad):
         doc = json.loads((a.analisis / f"{v['archivo'][:-4]}-{v['pagina']}.json").read_text())
         m, fallos = medir(v, doc["paginas"][0])
-        for clave in ("todas", v["parte"], v["grupo"]):
+        for clave in {"todas", v["parte"], v["grupo"]}:
             s = sumas.setdefault(clave, dict.fromkeys(NOMBRES, 0))
             for n in NOMBRES:
                 s[n] += m[n]
         # Mirar los fallos de las de prueba sería ajustar con ellas.
         if a.detalle and fallos and v["parte"] == "ajuste":
             print(f"{i:3} {v['archivo']} {v['pagina']}: " + "; ".join(fallos))
-    for clave, s in sumas.items():
+    for clave, s in sorted(sumas.items(), reverse=True):
+        titulos = f"{clave:7} títulos hallados {parte(s['titulos_bien'], s['titulos'])}, sobran {parte(s['titulos_sobran'], s['titulos_salen'])}"
+        if a.titulos:
+            print(titulos)
+            continue
         print(
-            f"{clave:7} títulos hallados {parte(s['titulos_bien'], s['titulos'])}, sobran {parte(s['titulos_sobran'], s['titulos_salen'])}"
-            f" | tablas halladas {parte(s['tablas_bien'], s['tablas'])}, sobran {s['tablas_sobran']},"
+            f"{titulos} | tablas halladas {parte(s['tablas_bien'], s['tablas'])}, sobran {s['tablas_sobran']},"
             f" filas y columnas exactas {parte(s['rejilla'], s['tablas'])}, perfectas {parte(s['perfectas'], s['tablas'])}"
             f" | celdas bien {parte(s['celdas_bien'], s['celdas'])}, de las que salen {parte(s['celdas_bien'], s['celdas_salen'])}"
             f" | columnas {parte(s['columnas_bien'], s['paginas'])}"

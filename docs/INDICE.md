@@ -30,7 +30,8 @@ pasos siguientes solo leen ese documento.
    listas, tablas con y sin bordes, celdas unidas, imágenes, leyendas, sellos,
    fórmulas, encabezados, pies, notas, números de página, columnas y orden de
    lectura. En las páginas escaneadas, una IA pequeña busca los títulos que se
-   le han pasado al modelo, por el grosor, el tamaño y el sitio de la letra.
+   le han pasado al modelo y quita los falsos, por el grosor, el tamaño, el
+   sitio y las palabras.
 5. **Corregir y aprender** (`ce-aprendizaje`). Una IA pequeña corrige lecturas
    dudosas y aprende de cada corrección. Señala lo que conviene repasar: cada
    palabra vale lo que su letra menos segura, y menos si no la conoce.
@@ -61,7 +62,8 @@ Límites conocidos:
 - Las fórmulas se localizan, pero no se convierten a notación matemática.
 - Las tablas muy apretadas todavía pueden juntar columnas o renglones, sobre
   todo las que no tienen bordes.
-- La IA de los títulos a veces toma por título un párrafo corto en negrita.
+- En organigramas, membretes y carteles, la IA todavía toma por títulos textos
+  cortos que no lo son.
 - El texto vertical de los márgenes puede salir cortado.
 - En páginas bilingües puede «corregir» al español alguna palabra. Se evita con
   `--sin-corregir`.
@@ -77,8 +79,8 @@ mejoras de tablas escaneadas.
 
 | | Antes, 100 páginas | Ahora, 100 páginas | Antes, 40 de medir | Ahora, 40 de medir |
 | --- | ---: | ---: | ---: | ---: |
-| Títulos encontrados | 76 % | 84 % | 76 % | 85 % |
-| Títulos de más | 5 % | 8 % | 9 % | 16 % |
+| Títulos encontrados | 76 % | 88 % | 76 % | 85 % |
+| Títulos de más | 5 % | 6 % | 9 % | 13 % |
 | Celdas de tabla bien | 94 % | 98 % | 98 % | 98 % |
 | Columnas de texto bien | 92 % | 92 % | 86 % | 86 % |
 
@@ -86,6 +88,10 @@ En tablas, la mejora sale de las páginas usadas para ajustar; en las 40 de medi
 no hay ganancia y sale perfecta una tabla menos (28 de 36, antes 29). En otras 80 páginas con tablas, no usadas para ajustar y
 comparadas a ojo, cambian 20: unas 9 mejoran claramente, 1 empeora un poco y el
 resto apenas se nota.
+
+Los títulos se miden además en otras 50 páginas reservadas, de documentos
+distintos: encuentra 77 de 87 y sobran 17 de los 93 que marca, 8 de ellos en un
+solo organigrama. La versión anterior de la IA encontraba 76 y le sobraban 22.
 
 ## 2. Exportar
 
