@@ -19,6 +19,7 @@ const ANCHO_MAXIMO: usize = 3200;
 const LOTE: usize = 4;
 /// Las letras menos probables no se tienen en cuenta.
 const PROBABILIDAD_MINIMA: f32 = 1e-4;
+const GRUPO: usize = 64;
 /// Lecturas que se siguen a la vez y las que se devuelven.
 const HAZ: usize = 12;
 const MAXIMO_LECTURAS: usize = 8;
@@ -109,12 +110,18 @@ impl Lector {
         for (t, fila) in filas.chunks_exact(self.letras.len()).enumerate() {
             let mut mejor = (0, f32::MIN);
             let mut posibles = Vec::new();
-            for (clase, &p) in fila.iter().enumerate() {
-                if p > mejor.1 {
-                    mejor = (clase, p);
+            // De las 18.000 letras casi ninguna es posible: se descartan por grupos.
+            for (g, grupo) in fila.chunks(GRUPO).enumerate() {
+                if !grupo.iter().fold(false, |hay, &p| hay | (p >= PROBABILIDAD_MINIMA)) {
+                    continue;
                 }
-                if p >= PROBABILIDAD_MINIMA {
-                    posibles.push(((clase > 0).then(|| a_latino(self.letras[clase])), p));
+                for (clase, &p) in (g * GRUPO..).zip(grupo) {
+                    if p > mejor.1 {
+                        mejor = (clase, p);
+                    }
+                    if p >= PROBABILIDAD_MINIMA {
+                        posibles.push(((clase > 0).then(|| a_latino(self.letras[clase])), p));
+                    }
                 }
             }
             franjas.push(posibles);

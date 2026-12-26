@@ -46,6 +46,30 @@ Palabras dudosas, revisando a mano unas 1.000 de la primera página de 149 PDF:
 Lo que se escapa son sobre todo confusiones de una letra que el OCR lee convencido:
 «l» por «I», o «136» por «I36».
 
+**Letras cambiadas.** El OCR da, de cada palabra dudosa, hasta ocho lecturas posibles.
+La IA elige entre ellas, o la deja como está, con 16 señales: cuánto las prefiere el
+OCR, si están en el diccionario, lo corrientes que son, cómo encajan con la palabra de
+antes y la de después, y si el documento pone las tildes. Solo cambia la palabra con un
+70 % de seguridad o más. Si se queda cerca, la señala.
+
+| Palabras | | Arregla | Estropea | Cambia mal por mal |
+| --- | --- | --- | --- | --- |
+| 117.839 de páginas inventadas, 2.261 mal leídas | Antes | 985 | 126 | 53 |
+| | Ahora | 1.348 | 39 | 39 |
+| 840 difíciles de 300 PDF reales, 337 mal leídas | Ahora | 249 | 19 | 9 |
+
+Se mide por partes: cada página, con lo aprendido de las otras. Las 840 se eligieron
+entre las que alguna versión cambiaba o dudaba, y se miraron en la imagen. De otras 264
+que el OCR no daba por seguras y que el programa ni cambia ni señala, ninguna tenía una
+letra mal; dos estaban pegadas a otra.
+
+No hace falta más tiempo ni más memoria: en 9 páginas reales, 53 segundos con esto y sin esto.
+
+**NIF, IBAN y fechas** (`ce-campos`). Se comprueban al leer el documento. Si cuadran, su
+confianza sube. Si no, se prueba con las otras lecturas del OCR y con las letras que se
+confunden con cifras («O» por «0»), y se corrige solo si el resultado cuadra. Si no hay
+manera, se señalan.
+
 El PostScript lo interpreta `stet`, escrito en Rust y con licencia MIT. Se descartó
 Ghostscript porque su licencia, AGPL, condicionaría cómo se reparte el programa. Un
 PostScript es un programa, así que se ejecuta sin acceso a los archivos del equipo y
@@ -58,6 +82,8 @@ Límites conocidos:
 - En una captura de pantalla muy larga, de más de unos 4000 píxeles, la letra se
   reduce y se lee peor.
 - La escritura a mano no se lee bien. Los modelos son para texto impreso.
+- Las letras cambiadas solo se corrigen en español. Los apellidos y las palabras de otros
+  idiomas metidas en un texto en español se señalan a menudo sin estar mal.
 - Las fórmulas se localizan, pero no se convierten a notación matemática.
 - Las tablas muy apretadas todavía pueden juntar columnas o renglones, sobre
   todo las que no tienen bordes.
@@ -68,8 +94,8 @@ Límites conocidos:
 
 Medido con 199 páginas de PDF reservados (unas 37.000 palabras): en una muestra
 de 400 palabras al azar, el OCR lee bien cerca del 97 %. Los fallos son sobre
-todo firmas, texto del revés y escaneados muy malos. La IA cambia 196 palabras:
-arregla unas 170 y estropea 3; en el resto la lectura ya era inservible.
+todo firmas, texto del revés y escaneados muy malos. La primera IA cambiaba 196 palabras:
+arreglaba unas 170 y estropeaba 3; en el resto la lectura ya era inservible.
 
 La estructura se mide con 100 páginas escaneadas y revisadas a mano: 60 se usan
 para ajustar y 40 solo para medir. «Antes» es sin el repaso de títulos ni las
@@ -246,7 +272,8 @@ Límites conocidos:
   en Linux.
 - `corpus`: 1000 PDF reales en español. La quinta parte está reservada para
   medir y no se usa para entrenar ni ajustar, salvo en el modelo que decide la
-  estructura del Word, que se mide como se explica en su apartado.
+  estructura del Word y en la corrección de letras, que usa 300 PDF tomados al azar.
+  Los dos se miden por partes, como se explica en su apartado.
 - `corpus/estructura.json`: las 100 páginas revisadas a mano. El ejemplo
   `estructura` de `ce-nucleo` las analiza y `herramientas/medir_estructura.py`
   compara. `herramientas/entrenar/titulos.py` entrena la IA de los títulos.

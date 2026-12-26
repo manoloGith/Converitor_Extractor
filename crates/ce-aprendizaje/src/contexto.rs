@@ -23,7 +23,7 @@ pub const CIFRA: &str = "<n>";
 
 fn resumen(a: &str, b: &str) -> u32 {
     let paso = |x: u64, c: u8| (x ^ u64::from(c)).wrapping_mul(0x0100_0000_01b3);
-    let x = a.bytes().chain([b' ']).chain(b.bytes()).fold(0xcbf2_9ce4_8422_2325, paso);
+    let x = a.bytes().chain(*b" ").chain(b.bytes()).fold(0xcbf2_9ce4_8422_2325, paso);
     ((x ^ (x >> 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as u32
 }
 
