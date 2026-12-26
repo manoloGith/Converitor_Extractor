@@ -177,6 +177,7 @@ impl Perfil {
     ///
     /// Los bloques se emparejan por su identificador. Solo cuentan las páginas
     /// en las que el usuario ha cambiado algo: las demás quizá no las ha mirado.
+    /// Del texto digital no se aprenden palabras, solo tipos de bloque y zonas.
     pub fn aprender(&mut self, original: &Documento, corregido: &Documento) -> Aprendido {
         let mut total = Aprendido::default();
         for antes in &original.paginas {
@@ -186,8 +187,10 @@ impl Perfil {
                 .iter()
                 .filter_map(|a| Some((a, despues.bloques.iter().find(|b| b.id == a.id)?)))
                 .collect();
+            // En el texto digital no hay errores de lectura: cambiarlo es otra redacción.
+            let digital = antes.origen == OrigenTexto::Digital;
             let cambia = |(a, b): &(&Bloque, &Bloque)| {
-                a.tipo != b.tipo || !a.palabras().map(|p| &p.texto).eq(b.palabras().map(|p| &p.texto))
+                a.tipo != b.tipo || !digital && !a.palabras().map(|p| &p.texto).eq(b.palabras().map(|p| &p.texto))
             };
             // Las zonas nuevas no tienen identificador de antes: se emparejan por su sitio.
             let nuevos = despues.bloques.iter().filter(|b| antes.bloques.iter().all(|a| a.id != b.id));
@@ -206,7 +209,7 @@ impl Perfil {
                     total.tipos += 1;
                 }
                 self.aprender_tipo(a, antes, b.tipo);
-                let (pa, pb): (Vec<&Palabra>, Vec<&Palabra>) = (a.palabras().collect(), b.palabras().collect());
+                let (pa, pb): (Vec<&Palabra>, Vec<&Palabra>) = (a.palabras().collect(), if digital { a } else { b }.palabras().collect());
                 for (i, j) in parejas(&pa, &pb, |x, y| x.texto == y.texto) {
                     let leida = pa[i].texto_ocr.as_deref().unwrap_or(&pa[i].texto);
                     let cuenta = self.aprender_palabra(leida, &pb[j].texto, pa[i].confianza);

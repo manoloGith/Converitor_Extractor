@@ -150,8 +150,11 @@ export component Ventana inherits Window {
         }
     }
 
-    FocusScope {
+    teclas := FocusScope {
         enabled: root.libre;
+        // Los atajos siguen valiendo después de usar la barra de la zona.
+        property <bool> hay-zona: Programa.hay-zona;
+        changed hay-zona => { self.focus(); }
         key-pressed(e) => {
             if e.modifiers.control && !e.modifiers.shift && (e.text == "z" || e.text == "Z") {
                 Programa.deshacer();
@@ -197,6 +200,7 @@ export component Ventana inherits Window {
                     if Programa.abierto : BarraPagina { }
                     if Programa.abierto && Programa.panel == 0 : BarraZona {
                         ancha: root.ancho-ventana - (Programa.panel-visible ? root.ancho-panel : 30px) > 780px;
+                        usada => { teclas.focus(); }
                     }
                     if Programa.abierto : VisorPagina { vertical-stretch: 1; }
                     if !Programa.abierto : Rectangle {

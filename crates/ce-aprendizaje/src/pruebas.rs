@@ -175,3 +175,19 @@ fn una_zona_nueva_ensena_el_tipo_de_lo_que_habia() {
     let r = Perfil::default().aprender(&antes, &despues);
     assert_eq!((r.tipos, r.zonas), (1, 0));
 }
+
+#[test]
+fn el_texto_digital_no_ensena_palabras() {
+    let (mut antes, mut despues) = (parrafo("La Ecologia, hoy"), parrafo("La Ecología, hoy"));
+    for d in [&mut antes, &mut despues] {
+        d.paginas[0].origen = OrigenTexto::Digital;
+    }
+    let mut p = Perfil::default();
+    assert_eq!(p.aprender(&antes, &despues), Aprendido::default());
+    // Al corregir un tipo, tampoco.
+    despues.paginas[0].bloques[0].tipo = TipoBloque::Titulo;
+    assert_eq!(p.aprender(&antes, &despues), Aprendido { tipos: 1, ..Default::default() });
+    let mut doc = parrafo("una Ecologia nueva");
+    p.aplicar(&mut doc);
+    assert_eq!(doc.texto(), "una Ecologia nueva");
+}

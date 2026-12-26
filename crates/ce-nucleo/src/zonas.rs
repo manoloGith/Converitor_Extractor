@@ -139,7 +139,9 @@ impl Nucleo {
         if palabras.is_empty() && !en_blanco(&recorte.imagen) {
             palabras = self.leer(&recorte.imagen, pagina.escala)?;
             palabras.iter_mut().for_each(|p| (p.caja.x, p.caja.y) = (p.caja.x + recorte.caja.x, p.caja.y + recorte.caja.y));
-            palabras.retain(dentro);
+            // Al leer de nuevo, las cajas bailan un poco: lo del borde no se pierde.
+            let margen = zona.ampliar(2.0);
+            palabras.retain(|p| margen.contiene(p.caja.centro()));
             if self.config.corregir {
                 self.perfil().corregir_palabras(&mut palabras);
             }

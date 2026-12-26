@@ -17,7 +17,7 @@ mod tablas;
 mod texto;
 mod zona;
 
-use ce_modelo::{Bloque, Control, Documento, Linea, OrigenTexto, Pagina, Palabra, Rect, Tabla, TipoBloque};
+use ce_modelo::{Bloque, Control, Documento, Linea, Pagina, Palabra, Rect, Tabla, TipoBloque};
 use serde::{Deserialize, Serialize};
 pub use rejilla::celdas_entre;
 pub use tablas::{CambioTabla, Eje, cambiar_tabla};
@@ -342,9 +342,6 @@ impl Editor {
     }
 
     /// Lo que hay que enseñar a la IA: cómo estaba y cómo ha quedado.
-    ///
-    /// Del texto digital solo cuentan los tipos de bloque: si se cambia una
-    /// palabra que estaba bien leída, es otra redacción y no un error de lectura.
     pub fn correcciones(&self) -> Option<(Documento, Documento)> {
         let (mut antes, mut despues) = (self.original.clone(), self.actual.clone());
         for p in &mut antes.paginas {
@@ -355,15 +352,6 @@ impl Editor {
         let cambiadas: Vec<u32> = antes.paginas.iter().filter(|p| self.pagina(p.numero) != Some(p)).map(|p| p.numero).collect();
         antes.paginas.retain(|p| cambiadas.contains(&p.numero));
         despues.paginas.retain(|p| cambiadas.contains(&p.numero));
-        for (a, d) in antes.paginas.iter().zip(&mut despues.paginas) {
-            if a.origen == OrigenTexto::Digital {
-                for b in &mut d.bloques {
-                    if let Some(o) = a.bloques.iter().find(|o| o.id == b.id) {
-                        (b.lineas, b.tabla) = (o.lineas.clone(), o.tabla.clone());
-                    }
-                }
-            }
-        }
         (!antes.paginas.is_empty()).then_some((antes, despues))
     }
 
@@ -377,16 +365,16 @@ fn id_libre(p: &Pagina) -> String {
     (1..).map(|n| format!("p{}-n{n}", p.numero)).find(|id| p.bloques.iter().all(|b| b.id != *id)).expect("hay infinitos")
 }
 
-/// Quita de los demás bloques las palabras que caen en `zona`. Devuelve la posición
+/// Quita de los bloques las palabras que caen en `zona` y las que, en su borde, ya
+/// están entre las `leidas` (si no, saldrían dos veces). Devuelve la posición
 /// del primero que se ha quedado vacío, que desaparece, o la siguiente al primero recortado.
-fn quitar_palabras(p: &mut Pagina, zona: &Rect, salvo: Option<&str>) -> Option<usize> {
+fn quitar_palabras(p: &mut Pagina, zona: &Rect, leidas: &[Rect]) -> Option<usize> {
     let mut sitio = None;
     let mut i = 0;
     while i < p.bloques.len() {
         let b = &mut p.bloques[i];
-        let fuera = |r: &Rect| !zona.contiene(r.centro());
-        let ajeno = Some(b.id.as_str()) != salvo && b.tipo != TipoBloque::Imagen;
-        let recortable = ajeno && b.palabras().any(|w| !fuera(&w.caja));
+        let fuera = |r: &Rect| !zona.contiene(r.centro()) && !leidas.iter().any(|w| r.dentro_de(w) > 0.5);
+        let recortable = b.tipo != TipoBloque::Imagen && b.palabras().any(|w| !fuera(&w.caja));
         if !recortable {
             i += 1;
             continue;
@@ -589,6 +577,15 @@ mod pruebas {
     }
 
     #[test]
+    fn una_palabra_del_borde_no_sale_dos_veces() {
+        let mut e = editor();
+        // «final» está en y = 60 y mide 10: su centro queda justo fuera de la zona.
+        let nuevo = bloque("", TipoBloque::Parrafo, vec![linea("final", 60.0)]);
+        e.poner_zona(1, &Rect { x: 0.0, y: 65.5, ancho: 500.0, alto: 20.0 }, None, vec![nuevo], None);
+        assert_eq!(e.documento().texto().matches("final").count(), 1);
+    }
+
+    #[test]
     fn repaso_de_dudosas() {
         let mut e = editor();
         let dudas = e.dudosas();
@@ -602,17 +599,6 @@ mod pruebas {
         assert_eq!((antes.paginas.len(), despues.paginas.len()), (1, 1));
         e.dar_por_aprendido();
         assert!(e.correcciones().is_none());
-    }
-
-    #[test]
-    fn el_texto_digital_no_ensena_palabras() {
-        let mut doc = documento(vec![bloque("p1-b1", TipoBloque::Parrafo, vec![linea("enero", 0.0)])]);
-        doc.paginas[0].origen = OrigenTexto::Digital;
-        let mut e = Editor::nuevo(doc);
-        e.escribir(1, "p1-b1", "febrero");
-        let (_, despues) = e.correcciones().unwrap();
-        assert_eq!(despues.paginas[0].bloques[0].texto(), "enero");
-        assert_eq!(e.documento().texto(), "febrero");
     }
 
     #[test]

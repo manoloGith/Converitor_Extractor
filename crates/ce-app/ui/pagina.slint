@@ -174,12 +174,17 @@ export component BarraZona inherits Rectangle {
     height: 34px;
     background: Palette.alternate-background;
     in property <bool> ancha;
+    callback usada();
     property <bool> con-zona: (Programa.hay-zona || Programa.hay-elegido) && Programa.pagina-reconocida;
 
     // Al elegir otra cosa se vuelve a la herramienta normal.
     property <bool> hay-tabla: Programa.hay-tabla;
-    changed hay-tabla => { if !self.hay-tabla { root.usar(0); } }
+    changed hay-tabla => { if !self.hay-tabla { root.elegir(0); } }
     function usar(n: int) {
+        root.elegir(n);
+        root.usada();
+    }
+    function elegir(n: int) {
         Programa.herramienta = n;
         Programa.herramienta-cambiada();
     }
@@ -193,7 +198,7 @@ export component BarraZona inherits Rectangle {
         if root.ancha : Text { text: "Leer como: "; vertical-alignment: center; color: Palette.foreground; }
         for b in [
             { icono: @image-url("iconos/texto.svg"), nombre: "Texto", ayuda: "Texto con sus títulos, párrafos y listas", como: 0 },
-            { icono: @image-url("iconos/imagen.svg"), nombre: "Imagen", ayuda: "Imagen: no se lee como texto", como: 14 },
+            { icono: @image-url("iconos/imagen.svg"), nombre: "Imagen", ayuda: "Imagen: se guarda como dibujo, no como texto", como: 14 },
             { icono: @image-url("iconos/tabla.svg"), nombre: "Tabla", ayuda: "Tabla con filas y columnas", como: 13 },
             { icono: @image-url("iconos/formulario.svg"), nombre: "Formulario", ayuda: "Formulario: busca sus campos y casillas", como: 1 },
         ] : BotonHerramienta {
@@ -202,7 +207,7 @@ export component BarraZona inherits Rectangle {
             ayuda: b.ayuda;
             con-nombre: root.ancha;
             activo: root.con-zona;
-            pulsado => { Programa.leer-como(b.como); }
+            pulsado => { Programa.leer-como(b.como); root.usada(); }
         }
         ContextMenuArea {
             enabled: false;
@@ -210,7 +215,7 @@ export component BarraZona inherits Rectangle {
             Menu {
                 for t in [0, 1, 2, 5, 6, 7, 8, 9, 10, 11] : MenuItem {
                     title: Estilo.tipos[t];
-                    activated => { Programa.leer-como(10 + t); }
+                    activated => { Programa.leer-como(10 + t); root.usada(); }
                 }
             }
             otro := BotonHerramienta {
@@ -241,21 +246,21 @@ export component BarraZona inherits Rectangle {
             nombre: "Combinar celdas";
             ayuda: "Combinar las celdas elegidas";
             activo: Programa.hay-tabla && Programa.varias-celdas;
-            pulsado => { Programa.combinar-celdas(); }
+            pulsado => { Programa.combinar-celdas(); root.usada(); }
         }
         BotonHerramienta {
             icono: @image-url("iconos/separar.svg");
             nombre: "Separar celda";
             ayuda: "Separar una celda combinada";
             activo: Programa.hay-tabla && Programa.celda-elegida && !Programa.varias-celdas;
-            pulsado => { Programa.separar-celda(); }
+            pulsado => { Programa.separar-celda(); root.usada(); }
         }
         BotonHerramienta {
             icono: @image-url("iconos/releer.svg");
             nombre: "Volver a leer la tabla";
             ayuda: "Volver a leer la tabla con estas líneas";
             activo: Programa.hay-tabla;
-            pulsado => { Programa.releer-tabla(); }
+            pulsado => { Programa.releer-tabla(); root.usada(); }
         }
     }
 }

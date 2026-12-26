@@ -28,7 +28,8 @@ pub fn poner_zona(p: &mut Pagina, zona: &Rect, en_lugar_de: Option<&str>, mut nu
             nuevos.retain(|b| b.tabla.is_some() || !b.lineas.is_empty());
         }
     }
-    let vaciado = quitar_palabras(p, zona, None);
+    let leidas: Vec<Rect> = nuevos.iter().flat_map(Bloque::palabras).map(|w| w.caja).collect();
+    let vaciado = quitar_palabras(p, zona, &leidas);
     let debajo = |b: &Bloque| b.caja.y > zona.y + 1.0 && b.caja.solape_x(zona) > 0.0;
     let sitio = suyo.or(quitado).or(vaciado).unwrap_or_else(|| {
         p.bloques
