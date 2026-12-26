@@ -527,7 +527,7 @@ impl Plantilla {
                 if releible
                     && valor.estado != Estado::Correcto
                     && s.pareja.pagina.error.is_none()
-                    && let Some(otro) = releer_campo(&s, releer)
+                    && let Some(otro) = releer_campo(&s, &valor, releer)
                     && mejor(&otro, &valor)
                 {
                     valor = otro;
@@ -549,11 +549,13 @@ impl Plantilla {
     }
 }
 
-fn releer_campo(s: &Situado, releer: &mut Relector) -> Option<Valor> {
+fn releer_campo(s: &Situado, valor: &Valor, releer: &mut Relector) -> Option<Valor> {
     let pagina = s.pareja.pagina;
+    // El dato puede salirse del recuadro de la muestra: al releer solo este, quedaría cortado.
+    let zona = if valor.texto.is_empty() { s.campo.zona } else { s.campo.zona.union(&valor.caja) };
     // Un recorte que parta una cifra daría otra que parece buena.
-    let partidas = s.pareja.fichas.iter().filter(|f| cortada(&f.caja, &s.campo.zona));
-    let z = partidas.fold(s.campo.zona, |z, f| {
+    let partidas = s.pareja.fichas.iter().filter(|f| cortada(&f.caja, &zona));
+    let z = partidas.fold(zona, |z, f| {
         Rect::desde_bordes(z.x.min(f.caja.x), z.y, z.derecha().max(f.caja.derecha()), z.abajo())
     });
     // Un margen alrededor evita cortar letras; la etiqueta de dentro sigue ahí.
@@ -571,7 +573,7 @@ fn releer_campo(s: &Situado, releer: &mut Relector) -> Option<Valor> {
     let mut fichas = Vec::new();
     fichas_de(&lineas, 0, false, &mut fichas);
     // El recorte no permite saber si la frase sigue ni reconocer una tabla.
-    let campo = Campo { completo: false, ..s.campo.clone() };
+    let campo = Campo { completo: false, zona, ..s.campo.clone() };
     let sin_tablas = Pagina { bloques: Vec::new(), ..pagina.clone() };
     Some(leer_en(&sin_tablas, &fichas, &campo))
 }

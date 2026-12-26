@@ -31,6 +31,7 @@ pasos siguientes solo leen ese documento.
    fórmulas, encabezados, pies, notas, números de página, columnas y orden de
    lectura. En las páginas escaneadas, una IA pequeña busca los títulos que se
    le han pasado al modelo, por el grosor, el tamaño y el sitio de la letra.
+   Otra se ocupa de los formularios con texto, y se explica más abajo.
 5. **Corregir y aprender** (`ce-aprendizaje`). Una IA pequeña corrige lecturas
    dudosas y aprende de cada corrección. Señala lo que conviene repasar: cada
    palabra vale lo que su letra menos segura, y menos si no la conoce.
@@ -86,6 +87,50 @@ En tablas, la mejora sale de las páginas usadas para ajustar; en las 40 de medi
 no hay ganancia y sale perfecta una tabla menos (28 de 36, antes 29). En otras 80 páginas con tablas, no usadas para ajustar y
 comparadas a ojo, cambian 20: unas 9 mejoran claramente, 1 empeora un poco y el
 resto apenas se nota.
+
+### Formularios con texto
+
+En un formulario relleno, impreso y escaneado se mezclan recuadros, etiquetas
+pequeñas, datos y párrafos. Para leerlo entero:
+
+1. **Repaso de olvidos.** Se busca tinta con forma de letra que el OCR no ha leído
+   y se lee aparte. Lo leído con muy poca seguridad se vuelve a leer igual.
+2. **Etiqueta y dato.** Si están tan juntos que se pisan, se separan.
+3. **Qué va junto.** Una IA pequeña decide si dos trozos de texto vecinos son del
+   mismo párrafo o recuadro, y otra, si una zona tomada por imagen es en realidad
+   texto. Los recuadros sueltos no se confunden con una tabla.
+4. **Orden.** Los recuadros se leen por filas, de izquierda a derecha.
+
+Las dos IA son 150 árboles de decisión cada una, 105 KB en total dentro del programa.
+Se entrenaron con 700 formularios inventados, impresos y escaneados de forma
+simulada, y con 172 zonas de PDF reales clasificadas a ojo. Solo ven medidas, como
+distancias y tamaños: no contienen texto de ningún documento.
+
+| En páginas que no habían visto | Aciertos |
+| --- | --- |
+| Si dos trozos van juntos | 99 % |
+| Si una zona es texto o imagen | 95 % |
+| Lo mismo, solo en las zonas de PDF reales | 94 % |
+
+Con un impreso real de siete páginas, relleno con datos inventados y no usado al
+entrenar, llegan al Word entre el 99 y el 100 % de los datos, según la calidad del
+escaneado; antes, entre el 75 y el 93 %. En 80 PDF reservados se lee un 3 % más de
+texto y el análisis tarda un 7 % más.
+
+Límites conocidos:
+
+- De las zonas de texto que en PDF reales se toman por imagen, recupera más o menos
+  cuatro de cada diez. En la duda la deja como imagen.
+- Un dato escrito sobre una línea de puntos puede salir con puntos o cifras de más.
+- Una etiqueta muy pegada al dato puede quitarle una tilde.
+
+Se puede volver a entrenar:
+
+```
+python herramientas/entrenar/inventar_formularios.py CARPETA
+converitor ejemplos CARPETA/0000.pdf CARPETA/0000.ejemplos    (con cada PDF)
+python herramientas/entrenar/entrenar_formularios.py CARPETA --guardar
+```
 
 ## 2. Exportar
 
