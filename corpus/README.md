@@ -19,7 +19,7 @@ el SHA-256 de cada archivo y, si se repite, solo baja lo que falta.
 | `indice.csv` | 1000 PDF (6555 páginas) cuyas páginas son imágenes, de 1 a 40 páginas |
 | `indice_texto_roto.csv` | 31 PDF, no necesariamente escaneados, cuyo texto digital sale ilegible al extraerlo |
 | `estructura.json` | 100 páginas con sus títulos, columnas y tablas revisados a mano: 60 para ajustar y 40 para medir |
-| `titulos.json` | 69 páginas más con los títulos revisados, para entrenar |
+| `titulos.json` | 212 páginas más con los títulos revisados: 162 para entrenar y 50 para medir |
 | `descargar.py` | Descarga y verificación |
 
 Los índices son CSV en UTF-8 con BOM, separados por comas.
