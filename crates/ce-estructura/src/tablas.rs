@@ -9,7 +9,7 @@ const CERCA: f32 = 3.0;
 ///
 /// Devuelve cada tabla con su caja y las celdas todavía sin texto.
 pub fn tablas_con_bordes(segmentos: &[Segmento]) -> Vec<(Rect, Tabla)> {
-    componentes(segmentos).iter().filter_map(|c| construir(c)).collect()
+    componentes(segmentos).into_iter().filter_map(|c| construir(&sin_sueltos(c))).collect()
 }
 
 /// Separa los segmentos en grupos que se tocan entre sí.
@@ -41,6 +41,30 @@ fn componentes(segmentos: &[Segmento]) -> Vec<Vec<Segmento>> {
         }
     }
     salida.into_iter().map(|(_, v)| v).collect()
+}
+
+/// Quita las verticales cortas que no llegan a ninguna línea horizontal o se salen de la tabla.
+///
+/// Suelen ser rasgos de una firma, un sello o un dibujo que toca la tabla. Las que siguen
+/// a otra en la misma columna se quedan: son un borde que se ha leído a trozos.
+fn sin_sueltos(segmentos: Vec<Segmento>) -> Vec<Segmento> {
+    let alturas = segmentos.iter().filter(|s| s.horizontal).map(|s| s.posicion);
+    let (arriba, abajo) = alturas.fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)));
+    let sobra = |i: usize| {
+        let s = &segmentos[i];
+        let llega = |y: f32| {
+            segmentos.iter().any(|h| {
+                h.horizontal && (h.posicion - y).abs() < 2.0 * CERCA && s.posicion > h.desde - CERCA && s.posicion < h.hasta + CERCA
+            })
+        };
+        let sola = || {
+            !segmentos.iter().enumerate().any(|(j, v)| j != i && !v.horizontal && (v.posicion - s.posicion).abs() <= CERCA)
+        };
+        let fuera = (arriba - s.desde).max(0.0) + (s.hasta - abajo).max(0.0);
+        let suelta = fuera > 0.5 * (s.hasta - s.desde) || !(llega(s.desde) || llega(s.hasta));
+        !s.horizontal && s.hasta - s.desde < 45.0 && suelta && sola()
+    };
+    (0..segmentos.len()).filter(|&i| !sobra(i)).map(|i| segmentos[i]).collect()
 }
 
 fn agrupar_posiciones(mut v: Vec<f32>) -> Vec<f32> {
@@ -159,7 +183,172 @@ pub(crate) fn rellenar(tabla: &mut Tabla, palabras: Vec<Palabra>) -> Vec<Palabra
         celda.lineas = agrupar_en_lineas(ps);
         celda.alineacion = alineacion(&celda.lineas, &celda.caja);
     }
+    separar_celdas(tabla);
+    separar_filas(tabla);
+    quitar_columnas_vacias(tabla);
     fuera
+}
+
+/// Divide una celda ancha si su texto deja libre el borde de las columnas que tiene debajo.
+///
+/// Pasa en las cabeceras oscuras, donde las líneas entre columnas no se distinguen.
+fn separar_celdas(tabla: &mut Tabla) {
+    let mut xs = vec![tabla.celdas.iter().map(|c| c.caja.x).fold(f32::MAX, f32::min)];
+    for ancho in &tabla.anchos {
+        xs.push(xs[xs.len() - 1] + ancho);
+    }
+    let mut celdas = Vec::with_capacity(tabla.celdas.len());
+    for c in std::mem::take(&mut tabla.celdas) {
+        let alto = c.lineas.iter().map(|l| l.caja.alto).fold(0.0, f32::max);
+        // Hueco sin texto alrededor de una vertical, si hay texto a los dos lados.
+        let hueco = |x: f32| {
+            let palabras = || c.lineas.iter().flat_map(|l| &l.palabras).map(|p| &p.caja);
+            let izquierda = palabras().filter(|p| p.centro().0 < x).map(Rect::derecha).reduce(f32::max)?;
+            let derecha = palabras().filter(|p| p.centro().0 >= x).map(|p| p.x).reduce(f32::min)?;
+            (izquierda < x && derecha > x).then_some(derecha - izquierda)
+        };
+        let (primera, ultima) = (c.columna as usize, (c.columna + c.columnas_unidas) as usize);
+        let cortes: Vec<usize> = (primera + 1..ultima).filter(|&k| hueco(xs[k]).is_some_and(|h| h > 1.8 * alto)).collect();
+        // Ha de haber un texto por columna; si no, la celda es ancha de verdad.
+        let con_texto = |k: usize| c.lineas.iter().flat_map(|l| &l.palabras).any(|p| (xs[k]..xs[k + 1]).contains(&p.caja.centro().0));
+        let completa = cortes.len() + 1 == ultima - primera && (primera..ultima).all(con_texto);
+        let cortes = if completa { cortes } else { Vec::new() };
+        let bordes: Vec<usize> = [primera].into_iter().chain(cortes).chain([ultima]).collect();
+        for w in bordes.windows(2) {
+            let caja = Rect::desde_bordes(xs[w[0]], c.caja.y, xs[w[1]], c.caja.abajo());
+            let dentro = |p: &&Palabra| bordes.len() == 2 || caja.contiene(p.caja.centro());
+            let lineas = agrupar_en_lineas(c.lineas.iter().flat_map(|l| &l.palabras).filter(dentro).cloned().collect());
+            celdas.push(Celda {
+                columna: w[0] as u32,
+                columnas_unidas: (w[1] - w[0]) as u32,
+                alineacion: alineacion(&lineas, &caja),
+                caja,
+                lineas,
+                ..c.clone()
+            });
+        }
+    }
+    tabla.celdas = celdas;
+}
+
+/// Quita las columnas estrechas sin nada escrito: son bordes dobles o la marca de un doblez.
+fn quitar_columnas_vacias(tabla: &mut Tabla) {
+    let izquierda = tabla.celdas.iter().map(|c| c.caja.x).fold(f32::MAX, f32::min);
+    let mut k = 0;
+    while k < tabla.columnas {
+        let suya = |c: &&Celda| c.columna <= k && k < c.columna + c.columnas_unidas;
+        let sobra = tabla.columnas > 2
+            && tabla.anchos[k as usize] < 9.0
+            && tabla.celdas.iter().filter(suya).all(|c| c.columnas_unidas > 1 || c.lineas.is_empty());
+        if !sobra {
+            k += 1;
+            continue;
+        }
+        // Su sitio pasa a la columna con la que ya estaba unida en más filas.
+        let ancho = tabla.anchos.remove(k as usize);
+        let unidas = |f: &dyn Fn(&Celda) -> bool| tabla.celdas.iter().filter(|c| c.columnas_unidas > 1 && f(c)).count();
+        let a_la_siguiente = k == 0
+            || k + 1 < tabla.columnas && unidas(&|c| c.columna == k) > unidas(&|c| c.columna + c.columnas_unidas == k + 1);
+        tabla.anchos[if a_la_siguiente { k } else { k - 1 } as usize] += ancho;
+        tabla.columnas -= 1;
+        tabla.celdas.retain(|c| c.columna != k || c.columnas_unidas > 1);
+        for c in &mut tabla.celdas {
+            if c.columna > k {
+                c.columna -= 1;
+            } else if c.columna + c.columnas_unidas > k {
+                c.columnas_unidas -= 1;
+            }
+        }
+        let mut xs = vec![izquierda];
+        for a in &tabla.anchos {
+            xs.push(xs[xs.len() - 1] + a);
+        }
+        for c in &mut tabla.celdas {
+            let (x0, x1) = (xs[c.columna as usize], xs[(c.columna + c.columnas_unidas) as usize]);
+            c.caja = Rect::desde_bordes(x0, c.caja.y, x1, c.caja.abajo());
+        }
+    }
+}
+
+/// Separa en filas los renglones de una tabla que solo tiene líneas entre las columnas.
+///
+/// Es lo habitual en las cuentas: una línea bajo la cabecera, otra sobre el total y,
+/// entre ellas, un importe en cada renglón. Se nota en que alguna columna es una pila
+/// de números y cada uno está a la altura de un renglón de las demás.
+fn separar_filas(tabla: &mut Tabla) {
+    let mut f = 0;
+    while f < tabla.filas {
+        let cortes = cortes_de_fila(tabla, f);
+        if !cortes.is_empty() {
+            partir_fila(tabla, f, &cortes);
+        }
+        f += cortes.len() as u32 + 1;
+    }
+}
+
+/// Alturas por las que hay que cortar una fila. Vacío si no tiene varias dentro.
+fn cortes_de_fila(tabla: &Tabla, fila: u32) -> Vec<f32> {
+    let celdas: Vec<&Celda> = tabla.celdas.iter().filter(|c| c.fila <= fila && fila < c.fila + c.filas_unidas).collect();
+    let numerica = |c: &&&Celda| c.lineas.len() >= 3 && c.lineas.iter().filter(|l| es_numero(l)).count() * 5 >= c.lineas.len() * 4;
+    let numericas = celdas.iter().filter(numerica).count();
+    if numericas == 0 || celdas.iter().any(|c| c.filas_unidas > 1 && !c.lineas.is_empty()) {
+        return Vec::new();
+    }
+    // Renglones de toda la fila, con cuántas celdas tiene cada uno. Se comparan sus
+    // centros: en letra pequeña las cajas de dos renglones seguidos se pisan.
+    let mut lineas: Vec<&Linea> = celdas.iter().flat_map(|c| &c.lineas).collect();
+    lineas.sort_by(|a, b| a.caja.centro().1.total_cmp(&b.caja.centro().1));
+    let mut renglones: Vec<Vec<f32>> = Vec::new();
+    for l in &lineas {
+        let y = l.caja.centro().1;
+        match renglones.last_mut() {
+            Some(r) if y - r[0] < 0.55 * l.caja.alto => r.push(y),
+            _ => renglones.push(vec![y]),
+        }
+    }
+    // En un texto de varias líneas junto a unos números, estos no van a la par.
+    let acompanados = renglones.iter().filter(|r| r.len() >= 2).count();
+    if renglones.len() < 3 || acompanados * 3 < renglones.len() * 2 {
+        return Vec::new();
+    }
+    let centro = |r: &[f32]| r.iter().sum::<f32>() / r.len() as f32;
+    renglones.windows(2).map(|w| (centro(&w[0]) + centro(&w[1])) / 2.0).collect()
+}
+
+/// Un importe, un porcentaje, una cantidad o un guion en su lugar.
+fn es_numero(l: &Linea) -> bool {
+    let t = l.texto();
+    let cifras = t.chars().filter(char::is_ascii_digit).count();
+    let letras = t.chars().filter(|c| c.is_alphabetic()).count();
+    (cifras > 0 && letras == 0) || matches!(t.as_str(), "-" | "–" | "—")
+}
+
+fn partir_fila(tabla: &mut Tabla, fila: u32, cortes: &[f32]) {
+    let mas = cortes.len() as u32;
+    let arriba = tabla.celdas.iter().map(|c| c.caja.y).fold(f32::MAX, f32::min);
+    let y0 = arriba + tabla.altos[..fila as usize].iter().sum::<f32>();
+    let y1 = y0 + tabla.altos[fila as usize];
+    let ys: Vec<f32> = [y0].into_iter().chain(cortes.iter().copied()).chain([y1]).collect();
+    let mut celdas = Vec::with_capacity(tabla.celdas.len());
+    for mut c in std::mem::take(&mut tabla.celdas) {
+        if c.fila > fila {
+            c.fila += mas;
+        } else if c.fila + c.filas_unidas > fila + 1 || c.fila < fila {
+            c.filas_unidas += mas;
+        } else if c.fila == fila {
+            for i in 0..=mas {
+                let caja = Rect::desde_bordes(c.caja.x, ys[i as usize], c.caja.derecha(), ys[i as usize + 1]);
+                let lineas: Vec<Linea> = c.lineas.iter().filter(|l| caja.contiene(l.caja.centro())).cloned().collect();
+                celdas.push(Celda { fila: fila + i, caja, alineacion: alineacion(&lineas, &caja), lineas, ..c.clone() });
+            }
+            continue;
+        }
+        celdas.push(c);
+    }
+    celdas.sort_by_key(|c| (c.fila, c.columna));
+    tabla.celdas = celdas;
+    tabla.altos.splice(fila as usize..=fila as usize, ys.windows(2).map(|w| w[1] - w[0]));
+    tabla.filas += mas;
 }
 
 /// Separa una palabra que el OCR ha leído de corrido por encima de un borde: `1ABDON`.
@@ -201,6 +390,23 @@ fn partir_por_bordes(p: Palabra, celdas: &[Celda]) -> Vec<Palabra> {
     partes
 }
 
+/// Centro del trozo más ancho del hueco por el que pasan menos líneas de texto.
+///
+/// Así el corte no parte un nombre largo que invade el hueco.
+fn mas_libre(tapan: &[usize], inicio: usize) -> f32 {
+    let menos = tapan.iter().min().copied().unwrap_or(0);
+    let (mut mejor, mut desde) = ((0, 0), 0);
+    for i in 0..=tapan.len() {
+        if i == tapan.len() || tapan[i] > menos {
+            if i - desde > mejor.1 - mejor.0 {
+                mejor = (desde, i);
+            }
+            desde = i + 1;
+        }
+    }
+    inicio as f32 + (mejor.0 + mejor.1) as f32 / 2.0
+}
+
 /// Reconstruye una tabla sin líneas a partir de los huecos entre sus columnas.
 ///
 /// Devuelve las palabras si no encuentra al menos dos columnas y dos filas.
@@ -214,13 +420,11 @@ pub fn tabla_sin_bordes(caja: Rect, palabras: Vec<Palabra>) -> Result<Tabla, Vec
     // Un hueco de columna puede quedar tapado por alguna fila, como un encabezado común.
     let permitidas = lineas.len() / 6;
     let pasos = caja.ancho.ceil().max(1.0) as usize;
-    let libre: Vec<bool> = (0..pasos)
+    let tapan: Vec<usize> = (0..pasos)
         .map(|i| {
             let x = caja.x + i as f32;
-            let tapan = lineas.iter().filter(|l| {
-                l.palabras.iter().any(|p| x >= p.caja.x - 0.5 && x <= p.caja.derecha() + 0.5)
-            });
-            tapan.count() <= permitidas
+            let toca = |l: &&Linea| l.palabras.iter().any(|p| x >= p.caja.x - 0.5 && x <= p.caja.derecha() + 0.5);
+            lineas.iter().filter(toca).count()
         })
         .collect();
     // Un hueco que se repite en muchas filas no es un espacio normal, aunque sea estrecho.
@@ -229,12 +433,12 @@ pub fn tabla_sin_bordes(caja: Rect, palabras: Vec<Palabra>) -> Result<Tabla, Vec
     let mut i = 0;
     while i < pasos {
         let inicio = i;
-        while i < pasos && libre[i] {
+        while i < pasos && tapan[i] <= permitidas {
             i += 1;
         }
         // Los márgenes exteriores no separan columnas.
         if inicio > 0 && i < pasos && (i - inicio) as f32 >= minimo {
-            cortes.push(caja.x + (inicio + i) as f32 / 2.0);
+            cortes.push(caja.x + mas_libre(&tapan[inicio..i], inicio));
         }
         i = i.max(inicio) + 1;
     }
@@ -272,6 +476,14 @@ pub fn tabla_sin_bordes(caja: Rect, palabras: Vec<Palabra>) -> Result<Tabla, Vec
         let mut trozos: Vec<(usize, usize, Vec<Palabra>)> = Vec::new();
         for p in fila.into_iter().flat_map(|l| l.palabras) {
             let (c0, c1) = (columna_de(p.caja.x + 0.5), columna_de(p.caja.derecha() - 0.5));
+            // Un texto que invade la columna siguiente no se lleva lo que hay en ella.
+            if let Some((a, b, ps)) = trozos.last_mut()
+                && *a < c0
+                && c0 <= *b
+                && ps.last().is_some_and(|q| p.caja.x - q.caja.derecha() > 0.8 * alto)
+            {
+                *b = c0 - 1;
+            }
             let pegado = trozos.iter_mut().find(|(a, b, ps)| {
                 let hueco = ps.last().map_or(f32::MAX, |q: &Palabra| p.caja.x - q.caja.derecha());
                 (c0 <= *b && c1 >= *a) || (c0 == *b + 1 && hueco > 0.0 && hueco < 0.45 * alto)
@@ -418,5 +630,61 @@ mod pruebas {
     fn un_parrafo_no_es_una_tabla() {
         let ps = vec![palabra("uno", 0.0, 0.0), palabra("dos", 18.0, 0.0), palabra("tres", 0.0, 12.0)];
         assert_eq!(tabla_sin_bordes(Rect::desde_bordes(0.0, 0.0, 60.0, 25.0), ps).unwrap_err().len(), 3);
+    }
+
+    fn fila(textos: &[(&str, f32)], y: f32) -> Vec<Palabra> {
+        textos.iter().map(|&(t, x)| palabra(t, x, y)).collect()
+    }
+
+    #[test]
+    fn separa_los_renglones_de_una_cuenta_sin_lineas_entre_ellos() {
+        // Solo hay líneas entre columnas, bajo la cabecera y al final.
+        let mut s: Vec<Segmento> = [0.0, 20.0, 90.0].map(|y| h(y, 0.0, 300.0)).to_vec();
+        s.extend([0.0, 200.0, 300.0].map(|x| v(x, 0.0, 90.0)));
+        let (_, mut tabla) = tablas_con_bordes(&s).remove(0);
+        let mut palabras = fila(&[("Cuenta", 5.0), ("Saldo", 210.0)], 5.0);
+        for (i, (nombre, saldo)) in [("Caja", "1.200,00"), ("Bancos", "350,10"), ("Clientes", "-"), ("Total", "1.550,10")].into_iter().enumerate() {
+            palabras.extend(fila(&[(nombre, 5.0), (saldo, 210.0)], 25.0 + 16.0 * i as f32));
+        }
+        assert!(rellenar(&mut tabla, palabras).is_empty());
+        assert_eq!((tabla.filas, tabla.columnas, tabla.altos.len()), (5, 2, 5));
+        let textos: Vec<String> = tabla.celdas.iter().filter(|c| c.columna == 1).map(|c| c.lineas[0].texto()).collect();
+        assert_eq!(textos, ["Saldo", "1.200,00", "350,10", "-", "1.550,10"]);
+    }
+
+    #[test]
+    fn no_parte_una_celda_de_texto_junto_a_un_numero() {
+        let mut s: Vec<Segmento> = [0.0, 60.0, 120.0].map(|y| h(y, 0.0, 300.0)).to_vec();
+        s.extend([0.0, 200.0, 300.0].map(|x| v(x, 0.0, 120.0)));
+        let (_, mut tabla) = tablas_con_bordes(&s).remove(0);
+        let mut palabras = Vec::new();
+        for y in [5.0, 20.0, 35.0, 65.0, 80.0, 95.0] {
+            palabras.push(palabra("descripción", 5.0, y));
+        }
+        palabras.extend([palabra("12,50", 210.0, 20.0), palabra("8,00", 210.0, 80.0)]);
+        rellenar(&mut tabla, palabras);
+        assert_eq!(tabla.filas, 2);
+    }
+
+    #[test]
+    fn quita_la_columna_que_deja_un_borde_doble() {
+        let mut s: Vec<Segmento> = [0.0, 20.0, 40.0].map(|y| h(y, 0.0, 306.0)).to_vec();
+        s.extend([0.0, 100.0, 106.0, 306.0].map(|x| v(x, 0.0, 40.0)));
+        let (_, mut tabla) = tablas_con_bordes(&s).remove(0);
+        assert_eq!(tabla.columnas, 3);
+        let mut palabras = fila(&[("a", 10.0), ("b", 150.0)], 5.0);
+        palabras.extend(fila(&[("c", 10.0), ("d", 150.0)], 25.0));
+        rellenar(&mut tabla, palabras);
+        assert_eq!((tabla.columnas, tabla.celdas.len()), (2, 4));
+        assert_eq!(tabla.anchos.iter().sum::<f32>(), 306.0);
+        assert!(tabla.celdas.iter().all(|c| c.lineas.len() == 1));
+    }
+
+    #[test]
+    fn un_rasgo_de_firma_no_crea_una_columna() {
+        let mut s: Vec<Segmento> = [0.0, 50.0, 100.0].map(|y| h(y, 0.0, 300.0)).to_vec();
+        s.extend([0.0, 150.0, 300.0].map(|x| v(x, 0.0, 100.0)));
+        s.push(v(220.0, 95.0, 130.0));
+        assert_eq!(tablas_con_bordes(&s)[0].1.columnas, 2);
     }
 }
