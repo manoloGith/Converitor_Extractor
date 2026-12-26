@@ -1,0 +1,26 @@
+# Generado por herramientas/entrenar/titulos.py
+fijo -3.1062
+tamano 1.4740
+grosor 3.5181
+lineas -0.6031
+palabras -0.2232
+mayusculas 2.4796
+punto -1.9061
+dos_puntos -0.3622
+centrado 1.3114
+ancho 2.4687
+arriba 0.0156
+abajo -0.3162
+altura -1.3292
+cifras -8.9475
+marca 0.4660
+contacto 0.6733
+sigue_texto 0.5196
+confianza 3.9266
+empieza_minuscula -0.3054
+titulo 3.2385
+leyenda 3.8953
+encabezado -1.3057
+nota -1.5890
+firma_debajo -1.2380
+aislado 0.1801

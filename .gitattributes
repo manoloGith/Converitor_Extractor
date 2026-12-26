@@ -1,0 +1,2 @@
+# Algunos PostScript cuentan los bytes: no se tocan los finales de línea.
+/pruebas/entradas/* -text

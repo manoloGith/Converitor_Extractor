@@ -112,6 +112,7 @@ fn montar_anotando(entrada: EntradaPagina, notas: &mut Option<Ejemplos>) -> Pagi
             !es_texto(&rasgos)
         })
         .collect();
+    let zonas = con_cabecera(zonas, &resto);
     let mut por_zona: Vec<Vec<Palabra>> = vec![Vec::new(); zonas.len()];
     let mut sueltas = Vec::new();
     for p in resto {
@@ -256,17 +257,23 @@ fn una_columna(caja: Rect, palabras: Vec<Palabra>) -> Tabla {
     }
 }
 
-/// En las tablas apretadas, los palos de letras como la «N» parecen bordes.
+/// En las tablas apretadas, los palos de letras como la «N» parecen bordes, y los pies
+/// de un renglón de letra pequeña, una línea de puntos.
 fn es_trazo_de_letra(s: &Segmento, palabras: &[Palabra]) -> bool {
-    !s.horizontal
-        && palabras.iter().any(|p| {
-            let (c, margen) = (&p.caja, 0.2 * p.caja.alto);
-            let comun = s.hasta.min(c.abajo()) - s.desde.max(c.y);
-            s.posicion > c.x + margen
-                && s.posicion < c.derecha() - margen
-                && comun > 0.6 * c.alto
-                && s.hasta - s.desde < 1.8 * c.alto
-        })
+    if s.horizontal {
+        let atraviesa = |c: &&Rect| s.posicion > c.y + 0.2 * c.alto && s.posicion < c.abajo() - 0.2 * c.alto;
+        let comun = |c: &Rect| (s.hasta.min(c.derecha()) - s.desde.max(c.x)).max(0.0);
+        let tapado: f32 = palabras.iter().map(|p| &p.caja).filter(atraviesa).map(comun).sum();
+        return tapado > 0.7 * (s.hasta - s.desde);
+    }
+    palabras.iter().any(|p| {
+        let (c, margen) = (&p.caja, 0.2 * p.caja.alto);
+        let comun = s.hasta.min(c.abajo()) - s.desde.max(c.y);
+        s.posicion > c.x + margen
+            && s.posicion < c.derecha() - margen
+            && comun > 0.6 * c.alto
+            && s.hasta - s.desde < 1.8 * c.alto
+    })
 }
 
 /// Un marco que encierra varios textos distintos es la maquetación de la página,
@@ -320,6 +327,39 @@ fn encierra_recuadros(tabla: &Tabla, recuadros: &[Rect]) -> bool {
         let dentro: Vec<Rect> = recuadros.iter().filter(|r| r.dentro_de(&c.caja) > 0.95 && r.area() < 0.7 * c.caja.area()).copied().collect();
         hay_formulario(&dentro, &c.caja)
     })
+}
+
+/// Añade a cada tabla la fila de cabecera que el modelo ha dejado fuera, justo encima.
+///
+/// Es un renglón suelto con tres o más textos separados, sin nada más a su altura.
+fn con_cabecera(mut zonas: Vec<Zona>, palabras: &[Palabra]) -> Vec<Zona> {
+    for i in 0..zonas.len() {
+        let t = zonas[i].caja;
+        if zonas[i].tipo != TipoZona::Tabla {
+            continue;
+        }
+        let ancha = t.ampliar(4.0);
+        let Some(alto) = mediana(palabras.iter().filter(|p| ancha.contiene(p.caja.centro())).map(|p| p.caja.alto).collect()) else {
+            continue;
+        };
+        let encima = |p: &&Palabra| {
+            let (x, y) = p.caja.centro();
+            y < t.y && y > t.y - 2.0 * alto && x > t.x - alto && x < t.derecha() + alto
+        };
+        let renglones = agrupar_en_lineas(palabras.iter().filter(encima).cloned().collect());
+        let [cabecera] = renglones.as_slice() else { continue };
+        let huecos = cabecera.palabras.windows(2).filter(|w| w[1].caja.x - w[0].caja.derecha() > alto).count();
+        let caja = cabecera.caja.ampliar(1.0);
+        let ocupadas = |z: &Zona| z.tipo != TipoZona::Tabla && z.caja.interseccion(&caja) > 0.3 * caja.area().min(z.caja.area());
+        // Si forma parte de un texto de varios renglones, no es una cabecera.
+        if huecos < 2 || zonas.iter().any(|z| ocupadas(z) && z.caja.alto > 2.5 * alto) {
+            continue;
+        }
+        zonas.iter_mut().filter(|z| ocupadas(z)).for_each(|z| z.caja = Rect::default());
+        zonas[i].caja = t.union(&caja);
+    }
+    zonas.retain(|z| z.caja.area() > 0.0);
+    zonas
 }
 
 /// Partes de una zona de tabla que quedan por encima y por debajo de las ya resueltas.

@@ -78,6 +78,23 @@ fn factura_con_tabla_de_bordes() {
     });
 }
 
+/// Un formulario relleno con párrafos entre los recuadros: el texto no es una imagen,
+/// los recuadros no son una tabla y se lee por filas.
+#[test]
+#[ignore = "necesita los modelos"]
+fn formulario_relleno_con_parrafos() {
+    comprobar("ayuda", |doc| {
+        assert!(bloques(doc, TipoBloque::Imagen).is_empty());
+        assert!(bloques(doc, TipoBloque::Tabla).is_empty());
+        // «Íñiguez» pierde las tildes en el escaneado: la etiqueta de encima las toca.
+        contiene(doc, &["Begoña", "guez", "12345678Z", "600000222", "Zaragoza", "11223344B"]);
+        contiene(doc, &["divorciada o separada legalmente", "excluidas las exentas", "DECLARO", "14 de octubre de 2026", "Firma del interesado"]);
+        let t = doc.texto();
+        let orden = ["Begoña", "guez", "Peña", "12345678Z", "600000222", "Zaragoza", "La persona solicitante", "11223344B", "DECLARO"].map(|x| t.find(x));
+        assert!(orden.is_sorted(), "{t}");
+    });
+}
+
 #[test]
 #[ignore = "necesita los modelos"]
 fn formulario_con_celdas_unidas() {
@@ -89,6 +106,24 @@ fn formulario_con_celdas_unidas() {
         assert!(horario.celdas.iter().any(|c| c.columnas_unidas == 2));
         contiene(doc, &["Lucía", "12345678Z", "Lengua española", "Miércoles"]);
     });
+}
+
+#[test]
+#[ignore = "necesita los modelos"]
+fn imagenes_y_postscript() {
+    let nucleo = nucleo(Consumo::Normal);
+    for (archivo, paginas, tablas, frases) in [
+        ("factura_foto.jpg", 1, 1, ["B12345674", "Señalización de emergencia"]),
+        ("factura.eps", 1, 1, ["B12345674", "Señalización de emergencia"]),
+        ("articulo_captura.png", 1, 1, ["José Ángel Güemes", "drenaje agrícola"]),
+        ("contrato_varias_paginas.tif", 2, 0, ["calle Cigüeña", "firman el presente contrato por duplicado"]),
+        ("contrato.ps", 2, 0, ["calle Cigüeña", "firman el presente contrato por duplicado"]),
+    ] {
+        let doc = nucleo.analizar(raiz().join("pruebas/entradas").join(archivo), &Opciones::default()).expect(archivo);
+        assert_eq!((doc.archivo.as_str(), doc.paginas.len()), (archivo, paginas));
+        assert_eq!(bloques(&doc, TipoBloque::Tabla).len(), tablas, "{archivo}");
+        contiene(&doc, &frases);
+    }
 }
 
 #[test]

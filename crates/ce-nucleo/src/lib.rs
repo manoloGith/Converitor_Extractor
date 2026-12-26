@@ -1,4 +1,4 @@
-//! Núcleo: convierte un PDF, digital o escaneado, en un [`Documento`].
+//! Núcleo: convierte un PDF, una imagen o un PostScript en un [`Documento`].
 //!
 //! ```no_run
 //! use ce_nucleo::{Config, Nucleo, Opciones};
@@ -19,7 +19,7 @@ mod vinetas;
 use ce_aprendizaje::Perfil;
 use ce_campos::{Plantilla, Registro};
 use ce_estructura::imagen::{buscar_casillas, buscar_segmentos, enderezar, estimar_inclinacion};
-use ce_estructura::{DetectorDocLayout, DetectorZonas, EntradaPagina, SinDetector, Zona, bloque_en_zona, completar_controles, cenir, esta_leido, fila_mas_clara, franja_de_letras, montar, renglones_sin_leer};
+use ce_estructura::{DetectorDocLayout, DetectorZonas, EntradaPagina, SinDetector, Zona, bloque_en_zona, completar_controles, cenir, esta_leido, fila_mas_clara, franja_de_letras, montar, renglones_sin_leer, revisar_titulos};
 use ce_modelo::{Bloque, Control, Documento, Enderezado, OrigenTexto, Pagina, Palabra, Rect, TipoBloque, VERSION_FORMATO};
 use ce_ocr::{ErrorOcr, MotorOcr, MotorPaddle};
 use ce_pdf::{ErrorPdf, LectorPdf, PaginaPdf, texto_fiable};
@@ -97,7 +97,7 @@ pub struct Opciones {
     /// Páginas que se analizan, empezando en 1. Vacío: todas.
     pub paginas: Vec<u32>,
     pub contrasena: Option<String>,
-    /// Lee la imagen aunque el PDF ya tenga texto.
+    /// Lee la imagen aunque el documento ya tenga texto.
     pub forzar_ocr: bool,
     /// Carpeta donde se guardan los recortes de las imágenes.
     pub carpeta_imagenes: Option<PathBuf>,
@@ -199,7 +199,7 @@ impl Nucleo {
         self.analizar_con_avance(ruta, opciones, |_, _| true)
     }
 
-    /// Analiza el PDF y llama a `avance(hechas, total)` tras cada página.
+    /// Analiza un PDF, una imagen o un PostScript y llama a `avance(hechas, total)` tras cada página.
     ///
     /// Si `avance` devuelve `false`, se cancela. Una página defectuosa no
     /// detiene el resto: queda vacía y con el motivo en `error`.
@@ -434,6 +434,10 @@ impl Nucleo {
         let (ancho, alto, segmentos) = (entrada.ancho, entrada.alto, entrada.segmentos.clone());
         let montada = montar(entrada);
         let mut bloques = montada.bloques;
+        // En un PDF digital, la negrita y el tamaño exactos ya se han tenido en cuenta.
+        if self.config.corregir && !matches!(origen, OrigenTexto::Digital | OrigenTexto::Mixto) {
+            revisar_titulos(&mut bloques, &imagen, escala);
+        }
         let casillas = buscar_casillas(&imagen, escala * 72.0).into_iter().map(|c| Control { caja: c.caja.escalar(a_puntos), ..c });
         completar_controles(&mut controles, casillas, &segmentos, &bloques, ancho);
         if let Some(carpeta) = &op.carpeta_imagenes {
@@ -460,7 +464,7 @@ impl Nucleo {
         let cuartos = self.ocr()?.cuartos_para_enderezar(&imagen)?;
         // Si casi no se entiende nada, puede que la página esté de lado o del revés.
         let mut mejor = intento(imagen.clone(), cuartos)?;
-        if mejor.2.len() >= 5 && legibilidad(&mejor.2) < 0.7 {
+        if mejor.2.len() >= 5 && legibilidad(&mejor.2) < 0.5 {
             for otro in (0..4).filter(|&c| c != cuartos) {
                 let nuevo = intento(imagen.clone(), otro)?;
                 if nuevo.2.len() >= 5 && legibilidad(&nuevo.2) > legibilidad(&mejor.2) + 0.1 {
@@ -476,7 +480,7 @@ impl Nucleo {
     fn repasar(&self, imagen: &RgbImage, escala: f32, mut palabras: Vec<Palabra>) -> Result<Vec<Palabra>, ErrorNucleo> {
         let mut tintas = Vec::new();
         let mut leidas = Vec::new();
-        let dudoso = |l: &[Palabra]| l.first().is_some_and(|p| p.confianza < 0.8);
+        let dudoso = |l: &[Palabra]| legibilidad(l) < 0.7;
         for l in lineas_leidas(&palabras) {
             let (renglon, propias) = tinta_del_renglon(imagen, &palabras[l.clone()], escala);
             tintas.push(renglon);
@@ -568,13 +572,19 @@ impl Nucleo {
             sitios.push((y as f32, (y + recorte.height()) as f32, zona.x - AIRE as f32, zona.y - y as f32));
             y += recorte.height() + AIRE;
         }
-        let nuevas = self.leer(&hoja, escala)?.into_iter().filter_map(|p| {
+        let mut nuevas = self.leer(&hoja, escala)?;
+        // De un dibujo salen letras sueltas con poca confianza.
+        for l in lineas_leidas(&nuevas).into_iter().rev() {
+            if legibilidad(&nuevas[l.clone()]) < 0.7 {
+                nuevas.drain(l);
+            }
+        }
+        let nuevas = nuevas.into_iter().filter_map(|p| {
             let caja = p.caja.escalar(escala);
             let centro = caja.centro().1;
             let (_, _, dx, dy) = *sitios.iter().find(|(y0, y1, ..)| centro >= *y0 && centro <= *y1)?;
             let caja = Rect { x: caja.x + dx, y: caja.y + dy, ..caja };
-            // De un dibujo salen letras sueltas con poca confianza.
-            let valida = p.confianza > 0.85 && !leidas.iter().any(|l| esta_leido(&caja, l));
+            let valida = !leidas.iter().any(|l| esta_leido(&caja, l));
             valida.then(|| Palabra { caja: caja.escalar(1.0 / escala), ..p })
         });
         Ok(nuevas.collect())
@@ -714,11 +724,15 @@ fn borrar(imagen: &mut RgbImage, zona: &Rect) {
     }
 }
 
-/// Tramos de palabras seguidas que el OCR leyó como un solo renglón: comparten alto y confianza.
+/// Tramos de palabras seguidas que el OCR leyó como un solo renglón: comparten alto
+/// y van de izquierda a derecha a la misma altura.
 fn lineas_leidas(palabras: &[Palabra]) -> Vec<std::ops::Range<usize>> {
     let mut salida: Vec<std::ops::Range<usize>> = Vec::new();
     for (i, p) in palabras.iter().enumerate() {
-        let sigue = |u: &Palabra| u.confianza == p.confianza && (u.caja.alto - p.caja.alto).abs() < 0.01 && u.caja.x <= p.caja.x;
+        let sigue = |u: &Palabra| {
+            let igual_altura = (u.caja.centro().1 - p.caja.centro().1).abs() < 0.5 * p.caja.alto;
+            (u.caja.alto - p.caja.alto).abs() < 0.01 && u.caja.x <= p.caja.x && igual_altura
+        };
         match salida.last_mut() {
             Some(l) if sigue(&palabras[i - 1]) => l.end = i + 1,
             _ => salida.push(i..i + 1),

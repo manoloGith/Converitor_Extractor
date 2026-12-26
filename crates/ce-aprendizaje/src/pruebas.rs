@@ -50,6 +50,23 @@ fn la_base_corrige_palabras_que_nadie_ha_corregido() {
 }
 
 #[test]
+fn no_quita_una_tilde_leida_si_la_palabra_existe() {
+    let p = Perfil::con_base();
+    for bien in ["Secretaría", "íntegra", "Rodríguez,"] {
+        assert_eq!(p.corregir(bien, 0.5), None, "{bien}");
+    }
+    assert_eq!(p.corregir("Éscuela", 0.5).as_deref(), Some("Escuela"));
+}
+
+#[test]
+fn desconfia_de_las_palabras_que_no_conoce() {
+    let mut doc = parrafo("la gorbatusa de kwxz 1.234,50 € y recor- tada");
+    Perfil::con_base().aplicar(&mut doc);
+    let dudosas: Vec<&str> = doc.paginas[0].bloques[0].palabras().filter(|p| p.es_dudosa()).map(|p| p.texto.as_str()).collect();
+    assert_eq!(dudosas, ["gorbatusa", "kwxz"]);
+}
+
+#[test]
 fn el_usuario_le_ensena_una_confusion_nueva() {
     let mut p = Perfil::con_base();
     let corrige = |p: &Perfil| p.corregir("wesa", 0.95);

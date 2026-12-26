@@ -1,8 +1,8 @@
 # Índice del proyecto
 
-Un programa para Windows, en local, que lea cualquier PDF en español, entienda
-su estructura y lo pase a PDF con texto, Word o Excel sin tener Office. También
-extraerá los datos que se le pidan, como el total de una factura.
+Un programa para Windows, en local, que lea cualquier PDF, imagen o PostScript en
+español, entienda su estructura y lo pase a PDF con texto, Word o Excel sin tener
+Office. También extraerá los datos que se le pidan, como el total de una factura.
 
 Se hace por pasos. Cada uno deja librerías que se pueden usar en otros proyectos
 y no hace falta terminar todos para empezar a usarlo.
@@ -19,24 +19,49 @@ y no hace falta terminar todos para empezar a usarlo.
 De un PDF saca un documento con todos sus elementos. Es la base de lo demás: los
 pasos siguientes solo leen ese documento.
 
-1. **Leer el PDF** (`ce-pdf`). Si trae texto digital correcto se aprovecha, con
-   su tipo de letra. Si no lo trae, o sale ilegible, se lee la imagen.
+1. **Leer el documento** (`ce-pdf`). Las imágenes y el PostScript se pasan antes a
+   PDF en memoria (`ce-entrada`), y desde ahí todo funciona igual: ver, corregir,
+   sacar campos y exportar. Si trae texto digital correcto se aprovecha, con su tipo
+   de letra. Si no lo trae, o sale ilegible, se lee la imagen.
 2. **Preparar la página** (`ce-estructura`). Corrige giros de 90° y 180° y
    endereza las torcidas.
 3. **Leer el texto** (`ce-ocr`). Modelos PP-OCRv6 pequeños, solo con la CPU.
 4. **Reconocer la estructura** (`ce-estructura`). Títulos con nivel, párrafos,
    listas, tablas con y sin bordes, celdas unidas, imágenes, leyendas, sellos,
    fórmulas, encabezados, pies, notas, números de página, columnas y orden de
-   lectura.
+   lectura. En las páginas escaneadas, una IA pequeña busca los títulos que se
+   le han pasado al modelo, por el grosor, el tamaño y el sitio de la letra.
 5. **Corregir y aprender** (`ce-aprendizaje`). Una IA pequeña corrige lecturas
-   dudosas y aprende de cada corrección.
+   dudosas y aprende de cada corrección. Señala lo que conviene repasar: cada
+   palabra vale lo que su letra menos segura, y menos si no la conoce.
 6. **Guardar** (`ce-modelo`). Un formato JSON propio, con versión.
+
+Palabras dudosas, revisando a mano unas 1.000 de la primera página de 149 PDF:
+
+| Documentos | Errores que quedan señalados | Texto que hay que repasar |
+| --- | --- | --- |
+| 89 reales, usados para ajustar | 87 % (antes, 56 %) | 5 % (antes, 2 %) |
+| 60 reales, no usados para ajustar | 67 % (antes, 26 %) | 3 % (antes, 0,4 %) |
+
+Lo que se escapa son sobre todo confusiones de una letra que el OCR lee convencido:
+«l» por «I», o «136» por «I36».
+
+El PostScript lo interpreta `stet`, escrito en Rust y con licencia MIT. Se descartó
+Ghostscript porque su licencia, AGPL, condicionaría cómo se reparte el programa. Un
+PostScript es un programa, así que se ejecuta sin acceso a los archivos del equipo y
+con un tope de memoria y de 90 segundos.
 
 Límites conocidos:
 
+- No abre fotos HEIC ni AVIF, ni TIFF con el JPEG antiguo (el de antes de 1995).
+- Un PostScript con errores no se abre a medias: se rechaza y se dice el motivo.
+- En una captura de pantalla muy larga, de más de unos 4000 píxeles, la letra se
+  reduce y se lee peor.
 - La escritura a mano no se lee bien. Los modelos son para texto impreso.
 - Las fórmulas se localizan, pero no se convierten a notación matemática.
-- Las tablas sin bordes muy apretadas pueden juntar columnas.
+- Las tablas muy apretadas todavía pueden juntar columnas o renglones, sobre
+  todo las que no tienen bordes.
+- La IA de los títulos a veces toma por título un párrafo corto en negrita.
 - El texto vertical de los márgenes puede salir cortado.
 - En páginas bilingües puede «corregir» al español alguna palabra. Se evita con
   `--sin-corregir`.
@@ -45,6 +70,22 @@ Medido con 199 páginas de PDF reservados (unas 37.000 palabras): en una muestra
 de 400 palabras al azar, el OCR lee bien cerca del 97 %. Los fallos son sobre
 todo firmas, texto del revés y escaneados muy malos. La IA cambia 196 palabras:
 arregla unas 170 y estropea 3; en el resto la lectura ya era inservible.
+
+La estructura se mide con 100 páginas escaneadas y revisadas a mano: 60 se usan
+para ajustar y 40 solo para medir. «Antes» es sin el repaso de títulos ni las
+mejoras de tablas escaneadas.
+
+| | Antes, 100 páginas | Ahora, 100 páginas | Antes, 40 de medir | Ahora, 40 de medir |
+| --- | ---: | ---: | ---: | ---: |
+| Títulos encontrados | 76 % | 84 % | 76 % | 85 % |
+| Títulos de más | 5 % | 8 % | 9 % | 16 % |
+| Celdas de tabla bien | 94 % | 98 % | 98 % | 98 % |
+| Columnas de texto bien | 92 % | 92 % | 86 % | 86 % |
+
+En tablas, la mejora sale de las páginas usadas para ajustar; en las 40 de medir
+no hay ganancia y sale perfecta una tabla menos (28 de 36, antes 29). En otras 80 páginas con tablas, no usadas para ajustar y
+comparadas a ojo, cambian 20: unas 9 mejoran claramente, 1 empeora un poco y el
+resto apenas se nota.
 
 ## 2. Exportar
 
@@ -206,3 +247,6 @@ Límites conocidos:
 - `corpus`: 1000 PDF reales en español. La quinta parte está reservada para
   medir y no se usa para entrenar ni ajustar, salvo en el modelo que decide la
   estructura del Word, que se mide como se explica en su apartado.
+- `corpus/estructura.json`: las 100 páginas revisadas a mano. El ejemplo
+  `estructura` de `ce-nucleo` las analiza y `herramientas/medir_estructura.py`
+  compara. `herramientas/entrenar/titulos.py` entrena la IA de los títulos.

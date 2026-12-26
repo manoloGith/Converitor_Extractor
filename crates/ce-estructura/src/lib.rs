@@ -14,6 +14,7 @@ mod olvidos;
 mod montaje;
 mod orden;
 mod tablas;
+mod titulos;
 mod zonas;
 
 pub use controles::completar_controles;
@@ -23,4 +24,5 @@ pub use olvidos::{cenir, esta_leido, fila_mas_clara, franja_de_letras, renglones
 pub use montaje::{Ejemplos, EntradaPagina, PaginaMontada, bloque_en_zona, ejemplos, montar};
 pub use orden::ordenar;
 pub use tablas::{tabla_sin_bordes, tablas_con_bordes};
+pub use titulos::{nombres_de_rasgos, rasgos_de_titulo, revisar_titulos};
 pub use zonas::{DetectorDocLayout, DetectorZonas, SinDetector, TipoZona, Zona};

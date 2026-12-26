@@ -1,0 +1,17 @@
+[package]
+name = "ce-entrada"
+description = "Convierte imágenes y PostScript en PDF, en memoria y sin programas externos"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+image = { workspace = true, features = ["bmp", "gif", "webp"] }
+lopdf.workspace = true
+# Sin «render»: solo se usa para pasar a PDF.
+stet = { version = "0.13", default-features = false, features = ["pdf-output"] }
+thiserror.workspace = true
+tiff = { version = "0.11.3", default-features = false, features = ["deflate", "fax", "jpeg", "lzw"] }
