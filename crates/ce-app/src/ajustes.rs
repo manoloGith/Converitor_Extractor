@@ -14,11 +14,14 @@ pub struct Guardados {
     pub corregir: bool,
     pub resaltar: bool,
     pub carpeta: Option<PathBuf>,
+    /// Ancho del panel de la derecha, en píxeles lógicos.
+    pub ancho_panel: f32,
+    pub panel_visible: bool,
 }
 
 impl Default for Guardados {
     fn default() -> Self {
-        Self { consumo: 0, hilos: Config::en("").hilos, forzar_ocr: false, corregir: true, resaltar: false, carpeta: None }
+        Self { consumo: 0, hilos: Config::en("").hilos, forzar_ocr: false, corregir: true, resaltar: false, carpeta: None, ancho_panel: 420.0, panel_visible: true }
     }
 }
 

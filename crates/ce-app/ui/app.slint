@@ -1,6 +1,6 @@
 import { Palette, Button, ProgressIndicator, TabWidget } from "std-widgets.slint";
 import { Programa, Estilo, Dialogo, Miniatura, Marco, BloqueVista, CeldaVista, CampoVista, Duda, FilaLote, Ajustes } from "tipos.slint";
-import { BotonBarra, Separador } from "controles.slint";
+import { BotonBarra, BotonIcono, Separador } from "controles.slint";
 import { VisorPagina, BarraPagina, TiraPaginas } from "pagina.slint";
 import { PanelTexto } from "resultado.slint";
 import { PanelCampos } from "campos.slint";
@@ -9,6 +9,7 @@ import { Dialogos } from "dialogos.slint";
 export { Programa, Estilo, Dialogo, Miniatura, Marco, BloqueVista, CeldaVista, CampoVista, Duda, FilaLote, Ajustes }
 
 component Barra inherits Rectangle {
+    callback alternar-panel();
     height: 58px;
     background: Palette.alternate-background;
     HorizontalLayout {
@@ -32,6 +33,7 @@ component Barra inherits Rectangle {
         Separador { }
         BotonBarra { icono: @image-url("iconos/lote.svg"); texto: "Carpeta"; activo: !Programa.ocupado; pulsado => { Programa.abrir-lote(); } }
         BotonBarra { icono: @image-url("iconos/ajustes.svg"); texto: "Ajustes"; activo: !Programa.ocupado; pulsado => { Programa.dialogo = Dialogo.ajustes; } }
+        BotonBarra { icono: @image-url("iconos/panel.svg"); texto: "Panel"; marcado: Programa.panel-visible; pulsado => { root.alternar-panel(); } }
     }
 }
 
@@ -80,8 +82,18 @@ export component Ventana inherits Window {
     min-width: 900px;
     min-height: 560px;
     background: Palette.background;
-    out property <length> ancho-panel: 420px;
+    out property <length> ancho-panel: clamp(Programa.ancho-elegido, 300px, max(300px, root.ancho-ventana - 600px));
+    // Aparte: el ancho del panel no puede depender del de la ventana que lo contiene.
+    property <length> ancho-ventana: 1280px;
+    property <bool> arrastrando;
+    changed ancho-panel => { if !root.arrastrando { Programa.panel-ajustado(); } }
+    changed width => { root.ancho-ventana = root.width; }
     property <bool> libre: Programa.dialogo == Dialogo.ninguno;
+
+    function mostrar-panel(si: bool) {
+        Programa.panel-visible = si;
+        Programa.panel-cambiado();
+    }
 
     MenuBar {
         Menu {
@@ -120,6 +132,8 @@ export component Ventana inherits Window {
             MenuItem { title: "Alejar"; activated => { Programa.acercar(0.8); } }
             MenuItem { title: "Página entera"; activated => { Programa.ajustar-pagina(); } }
             MenuItem { title: "Ajustar al ancho"; activated => { Programa.ajustar-ancho(); } }
+            MenuSeparator { }
+            MenuItem { title: Programa.panel-visible ? "Ocultar el panel" : "Mostrar el panel"; shortcut: @keys(F9); enabled: root.libre; activated => { root.mostrar-panel(!Programa.panel-visible); } }
         }
         Menu {
             title: "Ayuda";
@@ -167,7 +181,7 @@ export component Ventana inherits Window {
             reject
         }
         VerticalLayout {
-            Barra { }
+            Barra { alternar-panel => { root.mostrar-panel(!Programa.panel-visible); } }
             Rectangle { height: 1px; background: Palette.border; }
             HorizontalLayout {
                 vertical-stretch: 1;
@@ -192,22 +206,50 @@ export component Ventana inherits Window {
                         }
                     }
                 }
-                Rectangle {
-                    width: 5px;
-                    background: tirador.has-hover || tirador.pressed ? Palette.accent-background : Palette.border;
+                if Programa.panel-visible : Rectangle {
+                    width: 9px;
+                    background: tirador.has-hover || tirador.pressed ? Palette.accent-background : Palette.alternate-background;
+                    Rectangle { x: 0; width: 1px; background: Palette.border; }
+                    Rectangle { x: parent.width - 1px; width: 1px; background: Palette.border; }
+                    // Tres puntos: se puede agarrar.
+                    for i in 3 : Rectangle {
+                        width: 3px;
+                        height: 3px;
+                        y: parent.height / 2 + (i - 1) * 8px;
+                        border-radius: 1.5px;
+                        background: tirador.has-hover || tirador.pressed ? Palette.accent-foreground : Palette.foreground.with-alpha(0.6);
+                    }
                     tirador := TouchArea {
                         mouse-cursor: ew-resize;
                         moved => {
-                            root.ancho-panel = clamp(root.ancho-panel - (self.mouse-x - self.pressed-x), 300px, root.width - 500px);
+                            Programa.ancho-elegido = clamp(root.ancho-panel - (self.mouse-x - self.pressed-x), 300px, max(300px, root.ancho-ventana - 600px));
+                        }
+                        // Al soltar, y no en cada movimiento: rehace las tablas y lo guarda.
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down { root.arrastrando = true; }
+                            if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                                root.arrastrando = false;
+                                Programa.panel-cambiado();
+                            }
                         }
                     }
                 }
-                VerticalLayout {
+                if !Programa.panel-visible : Rectangle {
+                    width: 30px;
+                    background: Palette.alternate-background;
+                    Rectangle { x: 0; width: 1px; background: Palette.border; }
+                    BotonIcono { y: 3px; icono: @image-url("iconos/mostrar.svg"); texto: "Mostrar el panel (F9)"; pulsado => { root.mostrar-panel(true); } }
+                }
+                if Programa.panel-visible : VerticalLayout {
                     width: root.ancho-panel;
                     HorizontalLayout {
                         height: 34px;
                         Pestana { texto: "Texto"; actual: Programa.panel == 0; pulsada => { Programa.cambiar-panel(0); } }
                         Pestana { texto: "Campos"; actual: Programa.panel == 1; pulsada => { Programa.cambiar-panel(1); } }
+                        Rectangle {
+                            width: 32px;
+                            BotonIcono { icono: @image-url("iconos/ocultar.svg"); texto: "Ocultar el panel (F9)"; pulsado => { root.mostrar-panel(false); } }
+                        }
                     }
                     if Programa.panel == 0 : PanelTexto { vertical-stretch: 1; }
                     if Programa.panel == 1 : PanelCampos { vertical-stretch: 1; }

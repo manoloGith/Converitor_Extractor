@@ -162,7 +162,7 @@ export component BarraPagina inherits Rectangle {
         spacing: 4px;
         VerticalLayout {
             alignment: center;
-            Text { text: "Página \{Programa.pagina} de \{Programa.total-paginas}"; color: Palette.foreground; }
+            Text { text: "Página \{Programa.pagina} de \{Programa.total-paginas}"; overflow: elide; color: Palette.foreground; }
         }
         Rectangle { horizontal-stretch: 1; }
         if Programa.panel == 0 : HorizontalLayout {
@@ -170,7 +170,7 @@ export component BarraPagina inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 Button {
-                    text: "Dibujar zona";
+                    text: Programa.dibujar ? "Dibujar" : "Dibujar zona";
                     icon: @image-url("iconos/dibujar.svg");
                     colorize-icon: true;
                     checkable: true;
@@ -181,7 +181,7 @@ export component BarraPagina inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 if Programa.dibujar : ComboBox {
-                    width: 150px;
+                    width: 130px;
                     model: Estilo.tipos;
                     current-index <=> Programa.tipo-nuevo;
                 }
@@ -189,7 +189,7 @@ export component BarraPagina inherits Rectangle {
         }
         if Programa.panel == 1 : VerticalLayout {
             alignment: center;
-            Text { text: "Arrastra sobre la página para marcar un dato"; color: Estilo.color(100); }
+            Text { text: "Arrastra sobre la página para marcar un dato"; overflow: elide; color: Estilo.color(100); }
         }
         Rectangle { horizontal-stretch: 1; }
         for b in [

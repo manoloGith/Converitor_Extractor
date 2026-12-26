@@ -26,6 +26,9 @@ hay que instalar nada. Hace falta Windows 10 u 11 de 64 bits.
 5. **Convierte carpetas enteras** con «Carpeta», también sacando sus datos a un
    solo Excel.
 
+El panel de la derecha se ensancha arrastrando su borde. Se oculta y se recupera
+con F9, con «Panel» en la barra o con la flecha de su esquina.
+
 Los ajustes, las plantillas y lo aprendido se guardan en la carpeta `datos`, junto
 al programa. Si esa carpeta no existe, en `%LOCALAPPDATA%\Converitor`.
 

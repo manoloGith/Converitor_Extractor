@@ -6,6 +6,7 @@ export component PanelCampos inherits Rectangle {
     background: Palette.background;
     VerticalLayout {
         VerticalLayout {
+            vertical-stretch: 0;
             padding: 8px;
             spacing: 6px;
             HorizontalLayout {
@@ -59,6 +60,7 @@ export component PanelCampos inherits Rectangle {
         }
         Rectangle { height: 1px; background: Palette.border; }
         if Programa.campos.length == 0 : VerticalLayout {
+            vertical-stretch: 1;
             alignment: center;
             padding: 24px;
             Text {
