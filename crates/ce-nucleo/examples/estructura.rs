@@ -1,14 +1,17 @@
 //! Analiza páginas sueltas para medir la estructura, sin repetir los modelos.
 //!
 //! ```text
-//! cargo run --release -p ce-nucleo --example estructura -- LISTA CARPETA_PDF SALIDA [HILOS]
+//! cargo run --release -p ce-nucleo --example estructura -- LISTA CARPETA_PDF SALIDA [HILOS] [rasgos]
 //! ```
 //!
 //! `LISTA` tiene un `archivo.pdf página` por renglón. Por cada uno se guarda en
 //! `SALIDA` un `archivo-página.json`. Lo que leen los modelos queda en
 //! `SALIDA/modelos`: si solo cambia la geometría, repetir la medida cuesta segundos.
+//!
+//! Con `rasgos` guarda, en lugar del análisis, lo que mira la IA de los títulos en
+//! cada bloque, para entrenarla con `herramientas/entrenar_titulos.py`.
 
-use ce_nucleo::estructura::{DetectorDocLayout, DetectorZonas, TipoZona, Zona};
+use ce_nucleo::estructura::{DetectorDocLayout, DetectorZonas, TipoZona, Zona, nombres_de_rasgos, rasgos_de_titulo};
 use ce_nucleo::modelo::{Linea, Rect};
 use ce_nucleo::ocr::{self, ErrorOcr, MotorOcr, MotorPaddle};
 use ce_nucleo::{Config, Nucleo, Opciones};
@@ -93,9 +96,10 @@ impl DetectorZonas for Guardado {
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [lista, pdfs, salida, resto @ ..] = args.as_slice() else {
-        return Err("uso: estructura LISTA CARPETA_PDF SALIDA [HILOS]".into());
+        return Err("uso: estructura LISTA CARPETA_PDF SALIDA [HILOS] [rasgos]".into());
     };
     let hilos: usize = resto.first().map_or(Ok(4), |h| h.parse())?;
+    let rasgos = resto.get(1).is_some_and(|r| r == "rasgos");
     let (pdfs, salida) = (Path::new(pdfs), Path::new(salida));
     std::fs::create_dir_all(salida.join("modelos"))?;
     let mut paginas: Vec<(String, u32)> = Vec::new();
@@ -112,14 +116,28 @@ fn main() -> Result<(), Box<dyn Error>> {
         motor: OnceLock::new(),
         detector: OnceLock::new(),
     });
+    // Se entrena con los títulos tal como salen del detector, sin repasar.
+    let config = Config { corregir: !rasgos, ..Config::en(&runtime) };
     let nucleo =
-        Nucleo::nuevo(Config::en(&runtime))?.con_motor(Guardado(guardados.clone())).con_detector(Guardado(guardados));
+        Nucleo::nuevo(config)?.con_motor(Guardado(guardados.clone())).con_detector(Guardado(guardados));
     let siguiente = AtomicUsize::new(0);
     let analizar = |archivo: &str, pagina: u32| -> Result<(), Box<dyn Error>> {
         let opciones = Opciones { paginas: vec![pagina], forzar_ocr: true, ..Opciones::default() };
         let doc = nucleo.analizar(pdfs.join(archivo), &opciones)?;
-        let nombre = format!("{}-{pagina}.json", archivo.trim_end_matches(".pdf"));
-        Ok(std::fs::write(salida.join(nombre), serde_json::to_vec(&doc)?)?)
+        let nombre = format!("{}-{pagina}", archivo.trim_end_matches(".pdf"));
+        if !rasgos {
+            return Ok(std::fs::write(salida.join(nombre + ".json"), serde_json::to_vec(&doc)?)?);
+        }
+        let p = &doc.paginas[0];
+        let dibujada = nucleo.preparar_pagina(pdfs.join(archivo), pagina, p.enderezado, &opciones)?;
+        let bloques: Vec<_> = rasgos_de_titulo(&p.bloques, &dibujada.imagen, dibujada.escala)
+            .into_iter()
+            .map(|(i, valores)| {
+                let centros: Vec<_> = p.bloques[i].palabras().map(|p| p.caja.centro()).collect();
+                (p.bloques[i].tipo, centros, valores)
+            })
+            .collect();
+        Ok(std::fs::write(salida.join(nombre + ".rasgos.json"), serde_json::to_vec(&(nombres_de_rasgos(), bloques))?)?)
     };
     std::thread::scope(|s| {
         for _ in 0..hilos {
