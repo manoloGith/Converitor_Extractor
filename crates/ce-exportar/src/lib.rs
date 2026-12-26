@@ -41,6 +41,8 @@ pub enum ErrorExportar {
     Pdf(#[from] lopdf::Error),
     #[error("no se pudo obtener la imagen de la página {0}: {1}")]
     Imagen(u32, ErrorImagen),
+    #[error("no se pudo abrir el documento original: {0}")]
+    Original(#[from] ce_pdf::ErrorPdf),
     #[error("el documento no tiene tablas")]
     SinTablas,
     #[error("no se pudo crear el Excel: {0}")]

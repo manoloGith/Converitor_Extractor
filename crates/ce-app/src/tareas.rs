@@ -17,7 +17,7 @@ use std::time::Duration;
 /// Tiempo sin trabajo tras el que se libera la memoria de los modelos.
 const REPOSO: Duration = Duration::from_secs(60);
 
-/// El PDF con el que se trabaja.
+/// El documento con el que se trabaja: un PDF, una imagen o un PostScript.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Origen {
     pub ruta: PathBuf,

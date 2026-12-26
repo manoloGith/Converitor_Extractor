@@ -1,11 +1,17 @@
 //! Lectura de PDF con Pdfium.
 //!
+//! También abre imágenes y PostScript: [`ce_entrada`] los pasa antes a PDF, en memoria.
+//!
 //! Pdfium se carga desde un archivo (`pdfium.dll` en Windows), así que no hay
 //! que instalar nada ni tenerlo para compilar.
 
+pub use ce_entrada as entrada;
+
+use ce_entrada::ErrorEntrada;
 use ce_modelo::{Control, Estilo, Palabra, Rect, TipoControl};
 use image::RgbImage;
 use pdfium_render::prelude::*;
+use std::io::Cursor;
 use std::path::Path;
 
 #[derive(Debug, thiserror::Error)]
@@ -16,8 +22,10 @@ pub enum ErrorPdf {
     Contrasena,
     #[error("no se pudo leer el PDF: {0}")]
     Lectura(String),
-    #[error("el archivo está dañado o no es un PDF")]
+    #[error("el archivo está dañado o no es un PDF, una imagen ni un PostScript")]
     Danado,
+    #[error("{0}")]
+    Entrada(ErrorEntrada),
     #[error("la página {0} no existe")]
     PaginaInexistente(u32),
 }
@@ -28,6 +36,15 @@ fn lectura(e: PdfiumError) -> ErrorPdf {
         PdfiumError::IoError(e) => e.to_string(),
         e => e.to_string(),
     })
+}
+
+impl From<ErrorEntrada> for ErrorPdf {
+    fn from(e: ErrorEntrada) -> Self {
+        match e {
+            ErrorEntrada::Archivo(e) => lectura(PdfiumError::IoError(e)),
+            e => Self::Entrada(e),
+        }
+    }
 }
 
 /// Acceso a Pdfium. Basta con crear uno por programa.
@@ -73,8 +90,13 @@ impl LectorPdf {
         }
     }
 
+    /// Abre un PDF, una imagen o un PostScript.
     pub fn abrir(&self, ruta: impl AsRef<Path>, contrasena: Option<&str>) -> Result<ArchivoPdf<'_>, ErrorPdf> {
-        let doc = self.pdfium.load_pdf_from_file(ruta.as_ref(), contrasena).map_err(|e| match e {
+        let doc = match ce_entrada::abrir(ruta.as_ref())? {
+            Some(pdf) => self.pdfium.load_pdf_from_reader(Cursor::new(pdf), None),
+            None => self.pdfium.load_pdf_from_file(ruta.as_ref(), contrasena),
+        };
+        let doc = doc.map_err(|e| match e {
             PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => ErrorPdf::Contrasena,
             PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::FormatError) => ErrorPdf::Danado,
             e => lectura(e),

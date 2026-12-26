@@ -13,7 +13,7 @@ ce-modelo.workspace = true
 ce-pdf.workspace = true
 ce-estructura.workspace = true
 image.workspace = true
-lopdf = { version = "0.48", default-features = false }
+lopdf.workspace = true
 rust_xlsxwriter = "0.107"
 thiserror.workspace = true
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }

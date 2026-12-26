@@ -93,6 +93,24 @@ fn formulario_con_celdas_unidas() {
 
 #[test]
 #[ignore = "necesita los modelos"]
+fn imagenes_y_postscript() {
+    let nucleo = nucleo(Consumo::Normal);
+    for (archivo, paginas, tablas, frases) in [
+        ("factura_foto.jpg", 1, 1, ["B12345674", "Señalización de emergencia"]),
+        ("factura.eps", 1, 1, ["B12345674", "Señalización de emergencia"]),
+        ("articulo_captura.png", 1, 1, ["José Ángel Güemes", "drenaje agrícola"]),
+        ("contrato_varias_paginas.tif", 2, 0, ["calle Cigüeña", "firman el presente contrato por duplicado"]),
+        ("contrato.ps", 2, 0, ["calle Cigüeña", "firman el presente contrato por duplicado"]),
+    ] {
+        let doc = nucleo.analizar(raiz().join("pruebas/entradas").join(archivo), &Opciones::default()).expect(archivo);
+        assert_eq!((doc.archivo.as_str(), doc.paginas.len()), (archivo, paginas));
+        assert_eq!(bloques(&doc, TipoBloque::Tabla).len(), tablas, "{archivo}");
+        contiene(&doc, &frases);
+    }
+}
+
+#[test]
+#[ignore = "necesita los modelos"]
 fn con_poco_consumo_no_se_pierde_texto() {
     for consumo in [Consumo::Ligero, Consumo::Minimo] {
         let doc = nucleo(consumo).analizar(raiz().join("pruebas/pdf/factura_escaneado.pdf"), &Opciones::default()).unwrap();
