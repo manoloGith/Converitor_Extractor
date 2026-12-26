@@ -228,6 +228,28 @@ pub fn bloque_en_zona(tipo: TipoBloque, caja: Rect, palabras: Vec<Palabra>, segm
     b
 }
 
+/// Separa en títulos, párrafos y listas el texto de una zona que una persona ha marcado como texto.
+///
+/// Nunca salen tablas, imágenes ni encabezados, aunque el modelo de zonas los haya visto ahí.
+pub fn texto_en_zona(caja: Rect, pagina: (f32, f32), palabras: Vec<Palabra>, zonas: Vec<Zona>) -> Vec<Bloque> {
+    let de_texto = |t: TipoZona| {
+        matches!(t, TipoZona::TituloPrincipal | TipoZona::Titulo | TipoZona::Texto | TipoZona::Leyenda | TipoZona::NotaPie)
+    };
+    let zonas = zonas.into_iter().filter(|z| de_texto(z.tipo) && z.caja.dentro_de(&caja) > 0.5).collect();
+    let entrada = EntradaPagina { ancho: pagina.0, alto: pagina.1, palabras, zonas, segmentos: Vec::new(), imagenes: Vec::new() };
+    let mut bloques = montar(entrada).bloques;
+    for b in &mut bloques {
+        if !matches!(b.tipo, TipoBloque::Titulo | TipoBloque::Lista | TipoBloque::Leyenda | TipoBloque::NotaPie) {
+            b.tipo = TipoBloque::Parrafo;
+        }
+        b.confianza = 1.0;
+    }
+    if bloques.is_empty() {
+        bloques.push(bloque(TipoBloque::Parrafo, caja, 1.0, Vec::new()));
+    }
+    bloques
+}
+
 fn una_columna(caja: Rect, palabras: Vec<Palabra>) -> Tabla {
     let lineas = agrupar_en_lineas(palabras);
     let n = lineas.len().max(1);

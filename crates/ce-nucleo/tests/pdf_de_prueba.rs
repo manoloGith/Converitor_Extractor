@@ -5,8 +5,9 @@
 //! lanza aparte: `cargo test --release -p ce-nucleo -- --ignored`.
 //! Se buscan en `CE_RUNTIME` o en la carpeta `runtime` del repositorio.
 
-use ce_nucleo::modelo::{Bloque, Documento, OrigenTexto, TipoBloque};
-use ce_nucleo::{Config, Consumo, Nucleo, Opciones};
+use ce_edicion::{CambioTabla, Editor, Eje};
+use ce_nucleo::modelo::{Bloque, Documento, OrigenTexto, Rect, TipoBloque};
+use ce_nucleo::{ClaseZona, Config, Consumo, Nucleo, Opciones};
 use std::path::{Path, PathBuf};
 
 fn raiz() -> PathBuf {
@@ -158,4 +159,77 @@ fn releer_una_zona() {
         let leido = nucleo.leer_zona(&preparada, nif.caja.ampliar(2.0), TipoBloque::Parrafo).unwrap();
         assert!(leido.texto().contains("B12345674"), "{version}: {}", leido.texto());
     }
+}
+
+#[test]
+#[ignore = "necesita los modelos"]
+fn releer_una_zona_sabiendo_que_es() {
+    let nucleo = nucleo(Consumo::Normal);
+    let opciones = Opciones::default();
+    let preparar = |archivo: &str| {
+        let ruta = raiz().join("pruebas/pdf").join(archivo);
+        let doc = nucleo.analizar(&ruta, &opciones).unwrap();
+        let preparada = nucleo.preparar_pagina(&ruta, 1, doc.paginas[0].enderezado, &opciones).unwrap();
+        (doc, preparada)
+    };
+    // La página entera como texto: con sus títulos y sin tablas ni imágenes.
+    for archivo in ["articulo.pdf", "articulo_escaneado.pdf"] {
+        let (doc, preparada) = preparar(archivo);
+        let p = &doc.paginas[0];
+        let leida = nucleo.leer_zona_como(&preparada, Rect { x: 0.0, y: 0.0, ancho: p.ancho, alto: p.alto }, ClaseZona::Texto).unwrap();
+        let cuantos = |t| leida.bloques.iter().filter(|b| b.tipo == t).count();
+        assert!(cuantos(TipoBloque::Titulo) >= 4, "{archivo}");
+        assert_eq!(cuantos(TipoBloque::Tabla) + cuantos(TipoBloque::Imagen), 0, "{archivo}");
+        assert!(leida.controles.is_none());
+    }
+    // Como formulario: con sus huecos y casillas.
+    for archivo in ["solicitud.pdf", "solicitud_escaneado.pdf"] {
+        let (doc, preparada) = preparar(archivo);
+        let p = &doc.paginas[0];
+        let leida = nucleo.leer_zona_como(&preparada, Rect { x: 0.0, y: 0.0, ancho: p.ancho, alto: p.alto }, ClaseZona::Formulario).unwrap();
+        let (hallados, antes) = (leida.controles.unwrap().len(), p.controles.len());
+        assert!(antes > 3 && hallados * 10 >= antes * 8, "{archivo}: {hallados} de {antes}");
+    }
+}
+
+/// Se corrige una factura digital y lo mismo sale solo en las escaneadas.
+#[test]
+#[ignore = "necesita los modelos"]
+fn repite_lo_marcado_en_documentos_iguales() {
+    let nucleo = nucleo(Consumo::Normal);
+    let ruta = |v: &str| raiz().join(format!("pruebas/pdf/factura{v}.pdf"));
+    let opciones = Opciones::default();
+    let antes = nucleo.analizar(ruta(""), &opciones).unwrap();
+    let tabla = bloques(&antes, TipoBloque::Tabla)[0];
+    let (id, caja) = (tabla.id.clone(), tabla.caja);
+    let t = tabla.tabla.as_ref().unwrap();
+    let (filas, columnas, primera) = (t.filas, t.columnas, t.anchos[0]);
+
+    // Una línea más, por el medio de la primera columna, y dos celdas de la cabecera unidas.
+    let mut editor = Editor::nuevo(antes);
+    editor.cambiar_tabla(1, &id, CambioTabla::Trazar { eje: Eje::Columnas, en: caja.x + primera / 2.0, desde: 0.0, hasta: 1000.0 }).unwrap();
+    editor.cambiar_tabla(1, &id, CambioTabla::Combinar { desde: (0, 0), hasta: (0, 1) }).unwrap();
+    let (original, corregido) = editor.correcciones().unwrap();
+    assert_eq!(nucleo.aprender(&original, &corregido).unwrap().zonas, 1);
+
+    for version in ["_escaneado", "_malo"] {
+        let ruta = ruta(version);
+        let doc = nucleo.analizar(&ruta, &opciones).unwrap();
+        let tablas = bloques(&doc, TipoBloque::Tabla);
+        assert_eq!(tablas.len(), 1, "{version}");
+        let t = tablas[0].tabla.as_ref().unwrap();
+        assert_eq!((t.filas, t.columnas), (filas, columnas + 1), "{version}");
+        assert_eq!(t.celda(0, 0).unwrap().columnas_unidas, 2, "{version}");
+        assert!((t.anchos[0] - primera / 2.0).abs() < 3.0, "{version}: {:?}", t.anchos);
+        contiene(&doc, &["Señalización de emergencia", "1.054,76 €"]);
+
+        // Al leerla otra vez se respetan sus líneas.
+        let preparada = nucleo.preparar_pagina(&ruta, 1, doc.paginas[0].enderezado, &opciones).unwrap();
+        let otra = nucleo.releer_tabla(&preparada, tablas[0].caja, t).unwrap();
+        assert_eq!((otra.filas, &otra.anchos), (t.filas, &t.anchos));
+        assert!(otra.celdas.iter().any(|c| c.texto().contains("emergencia")), "{version}");
+    }
+    // Un documento distinto no cambia.
+    let otro = nucleo.analizar(raiz().join("pruebas/pdf/formulario_escaneado.pdf"), &opciones).unwrap();
+    assert_eq!(bloques(&otro, TipoBloque::Tabla).len(), 2);
 }

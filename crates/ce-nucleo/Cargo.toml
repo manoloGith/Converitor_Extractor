@@ -15,6 +15,7 @@ ce-ocr.workspace = true
 ce-estructura.workspace = true
 ce-aprendizaje.workspace = true
 ce-campos.workspace = true
+ce-edicion.workspace = true
 image.workspace = true
 thiserror.workspace = true
 

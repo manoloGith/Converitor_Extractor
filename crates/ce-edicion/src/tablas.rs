@@ -1,8 +1,9 @@
 //! Cambios en la cuadrícula de una tabla.
 
+use crate::rejilla;
 use ce_modelo::{Celda, Linea, Palabra, Rect, Tabla};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CambioTabla {
     /// Parte una fila en dos por su hueco más claro.
     DividirFila(u32),
@@ -16,43 +17,59 @@ pub enum CambioTabla {
     UnirDerecha(u32, u32),
     UnirAbajo(u32, u32),
     SepararCelda(u32, u32),
+    /// Dibuja una línea en un punto de la página. Solo divide las celdas que cruza
+    /// entre `desde` y `hasta`: en una tabla de tres columnas puede ir por una sola.
+    Trazar { eje: Eje, en: f32, desde: f32, hasta: f32 },
+    /// Quita la línea que hay antes de una fila o columna y une lo que separaba.
+    QuitarLinea { eje: Eje, linea: u32 },
+    /// Lleva una línea a otro sitio de la página. El texto cambia de celda si hace falta.
+    MoverLinea { eje: Eje, linea: u32, en: f32 },
+    /// Une todas las celdas entre dos esquinas, dadas por su fila y su columna.
+    Combinar { desde: (u32, u32), hasta: (u32, u32) },
 }
 
 /// Las filas y las columnas se tratan igual: solo cambia el eje.
-#[derive(Clone, Copy, PartialEq)]
-enum Eje {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Eje {
     Filas,
     Columnas,
 }
 use Eje::{Columnas, Filas};
 
 impl Eje {
-    fn otro(self) -> Self {
+    pub(crate) fn otro(self) -> Self {
         if self == Filas { Columnas } else { Filas }
     }
-    fn posicion(self, c: &mut Celda) -> &mut u32 {
+    pub(crate) fn posicion(self, c: &mut Celda) -> &mut u32 {
         if self == Filas { &mut c.fila } else { &mut c.columna }
     }
-    fn unidas(self, c: &mut Celda) -> &mut u32 {
+    pub(crate) fn unidas(self, c: &mut Celda) -> &mut u32 {
         if self == Filas { &mut c.filas_unidas } else { &mut c.columnas_unidas }
     }
     /// Primera posición que ocupa la celda y la siguiente a la última.
-    fn rango(self, c: &Celda) -> (u32, u32) {
+    pub(crate) fn rango(self, c: &Celda) -> (u32, u32) {
         if self == Filas { (c.fila, c.fila + c.filas_unidas) } else { (c.columna, c.columna + c.columnas_unidas) }
     }
-    fn medidas(self, t: &mut Tabla) -> &mut Vec<f32> {
+    pub(crate) fn medidas(self, t: &mut Tabla) -> &mut Vec<f32> {
         if self == Filas { &mut t.altos } else { &mut t.anchos }
     }
-    fn total(self, t: &mut Tabla) -> &mut u32 {
+    pub(crate) fn total(self, t: &mut Tabla) -> &mut u32 {
         if self == Filas { &mut t.filas } else { &mut t.columnas }
     }
-    fn bordes(self, r: &Rect) -> (f32, f32) {
+    pub(crate) fn bordes(self, r: &Rect) -> (f32, f32) {
         if self == Filas { (r.y, r.abajo()) } else { (r.x, r.derecha()) }
+    }
+    pub(crate) fn centro(self, r: &Rect) -> f32 {
+        if self == Filas { r.centro().1 } else { r.centro().0 }
     }
 }
 
 /// Aplica el cambio, o explica por qué no se puede.
-pub fn cambiar_tabla(t: &mut Tabla, origen: (f32, f32), cambio: CambioTabla) -> Result<(), &'static str> {
+///
+/// Devuelve las celdas, por su orden en `celdas`, en las que una línea nueva ha caído
+/// encima de una palabra: conviene volver a leerlas en la imagen.
+pub fn cambiar_tabla(t: &mut Tabla, origen: (f32, f32), cambio: CambioTabla) -> Result<Vec<usize>, &'static str> {
+    let mut cortadas = Vec::new();
     match cambio {
         CambioTabla::DividirFila(n) => dividir(t, origen.1, Filas, n)?,
         CambioTabla::DividirColumna(n) => dividir(t, origen.0, Columnas, n)?,
@@ -63,13 +80,17 @@ pub fn cambiar_tabla(t: &mut Tabla, origen: (f32, f32), cambio: CambioTabla) -> 
         CambioTabla::UnirDerecha(f, c) => unir_celdas(t, Columnas, f, c)?,
         CambioTabla::UnirAbajo(f, c) => unir_celdas(t, Filas, f, c)?,
         CambioTabla::SepararCelda(f, c) => separar(t, origen, f, c)?,
+        CambioTabla::Trazar { eje, en, desde, hasta } => cortadas = rejilla::trazar(t, origen, eje, en, (desde, hasta))?,
+        CambioTabla::QuitarLinea { eje, linea } => rejilla::quitar(t, eje, linea)?,
+        CambioTabla::MoverLinea { eje, linea, en } => cortadas = rejilla::mover(t, origen, eje, linea, en)?,
+        CambioTabla::Combinar { desde, hasta } => rejilla::combinar(t, desde, hasta)?,
     }
     recolocar(t, origen);
-    Ok(())
+    Ok(t.celdas.iter().enumerate().filter(|(_, c)| cortadas.contains(&(c.fila, c.columna))).map(|(i, _)| i).collect())
 }
 
 /// Ordena las celdas y ajusta sus cajas a las medidas de filas y columnas.
-fn recolocar(t: &mut Tabla, origen: (f32, f32)) {
+pub(crate) fn recolocar(t: &mut Tabla, origen: (f32, f32)) {
     let (anchos, altos) = (t.anchos.clone(), t.altos.clone());
     for c in &mut t.celdas {
         c.caja = Rect {
@@ -82,7 +103,7 @@ fn recolocar(t: &mut Tabla, origen: (f32, f32)) {
     t.celdas.sort_by_key(|c| (c.fila, c.columna));
 }
 
-fn suma(medidas: &[f32], desde: u32, hasta: u32) -> f32 {
+pub(crate) fn suma(medidas: &[f32], desde: u32, hasta: u32) -> f32 {
     medidas.iter().take(hasta as usize).skip(desde as usize).sum()
 }
 
@@ -136,7 +157,7 @@ fn mejor_corte(mut cajas: Vec<(f32, f32)>, desde: f32, hasta: f32) -> f32 {
     mejor.1.clamp(desde, hasta)
 }
 
-fn partir(lineas: Vec<Linea>, eje: Eje, corte: f32) -> (Vec<Linea>, Vec<Linea>) {
+pub(crate) fn partir(lineas: Vec<Linea>, eje: Eje, corte: f32) -> (Vec<Linea>, Vec<Linea>) {
     let antes = |r: &Rect| if eje == Filas { r.centro().1 < corte } else { r.centro().0 < corte };
     if eje == Filas {
         return lineas.into_iter().partition(|l| antes(&l.caja));
@@ -155,13 +176,14 @@ fn linea_de(palabras: Vec<Palabra>) -> Option<Linea> {
 }
 
 /// Une dos celdas vecinas. Si están en la misma fila, sus renglones a la misma altura también se unen.
-fn juntar(a: &mut Celda, b: Celda, eje: Eje) {
+pub(crate) fn juntar(a: &mut Celda, b: Celda, eje: Eje) {
     for l in b.lineas {
         let igual = a.lineas.iter_mut().find(|m| m.caja.solape_y(&l.caja) > 0.5 * l.caja.alto.min(m.caja.alto));
         match igual {
             Some(m) if eje == Columnas => {
                 m.caja = m.caja.union(&l.caja);
                 m.palabras.extend(l.palabras);
+                m.palabras.sort_by(|x, y| x.caja.x.total_cmp(&y.caja.x));
             }
             _ => a.lineas.push(l),
         }
@@ -248,7 +270,7 @@ fn unir_celdas(t: &mut Tabla, eje: Eje, fila: u32, columna: u32) -> Result<(), &
 fn separar(t: &mut Tabla, origen: (f32, f32), fila: u32, columna: u32) -> Result<(), &'static str> {
     let i = indice(t, fila, columna).ok_or("esa celda no existe")?;
     if (t.celdas[i].filas_unidas, t.celdas[i].columnas_unidas) == (1, 1) {
-        return Err("esa celda no está unida a otra");
+        return Err("esa celda no está unida a otra. Para partirla, dibuja una línea dentro");
     }
     let unida = t.celdas.remove(i);
     let primera = t.celdas.len();
@@ -279,17 +301,17 @@ fn separar(t: &mut Tabla, origen: (f32, f32), fila: u32, columna: u32) -> Result
 }
 
 #[cfg(test)]
-mod pruebas {
+pub(crate) mod pruebas {
     use super::*;
     use crate::muestras::tabla;
     use CambioTabla::*;
 
-    fn textos(t: &Tabla) -> Vec<String> {
+    pub(crate) fn textos(t: &Tabla) -> Vec<String> {
         t.celdas.iter().map(|c| format!("{},{}:{}", c.fila, c.columna, c.texto())).collect()
     }
 
     /// Cada posición tiene exactamente una celda y las medidas cuadran.
-    fn valida(t: &Tabla) {
+    pub(crate) fn valida(t: &Tabla) {
         assert_eq!((t.altos.len(), t.anchos.len()), (t.filas as usize, t.columnas as usize));
         let ocupadas: u32 = t.celdas.iter().map(|c| c.filas_unidas * c.columnas_unidas).sum();
         assert_eq!(ocupadas, t.filas * t.columnas);

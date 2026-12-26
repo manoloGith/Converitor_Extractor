@@ -30,11 +30,15 @@ pasos siguientes solo leen ese documento.
    listas, tablas con y sin bordes, celdas unidas, imágenes, leyendas, sellos,
    fórmulas, encabezados, pies, notas, números de página, columnas y orden de
    lectura. En las páginas escaneadas, una IA pequeña busca los títulos que se
-   le han pasado al modelo, por el grosor, el tamaño y el sitio de la letra.
+   le han pasado al modelo y quita los falsos, por el grosor, el tamaño, el
+   sitio y las palabras.
    Otra se ocupa de los formularios con texto, y se explica más abajo.
 5. **Corregir y aprender** (`ce-aprendizaje`). Una IA pequeña corrige lecturas
    dudosas y aprende de cada corrección. Señala lo que conviene repasar: cada
-   palabra vale lo que su letra menos segura, y menos si no la conoce.
+   palabra vale lo que su letra menos segura, y menos si no la conoce. También
+   guarda las zonas y las líneas de tabla que marca una persona, y las repite en
+   las páginas iguales: las reconoce por sus palabras impresas y su sitio, sin
+   volver a usar el OCR.
 6. **Guardar** (`ce-modelo`). Un formato JSON propio, con versión.
 
 Palabras dudosas, revisando a mano unas 1.000 de la primera página de 149 PDF:
@@ -62,7 +66,8 @@ Límites conocidos:
 - Las fórmulas se localizan, pero no se convierten a notación matemática.
 - Las tablas muy apretadas todavía pueden juntar columnas o renglones, sobre
   todo las que no tienen bordes.
-- La IA de los títulos a veces toma por título un párrafo corto en negrita.
+- En organigramas, membretes y carteles, la IA todavía toma por títulos textos
+  cortos que no lo son.
 - El texto vertical de los márgenes puede salir cortado.
 - En páginas bilingües puede «corregir» al español alguna palabra. Se evita con
   `--sin-corregir`.
@@ -78,8 +83,8 @@ mejoras de tablas escaneadas.
 
 | | Antes, 100 páginas | Ahora, 100 páginas | Antes, 40 de medir | Ahora, 40 de medir |
 | --- | ---: | ---: | ---: | ---: |
-| Títulos encontrados | 76 % | 84 % | 76 % | 85 % |
-| Títulos de más | 5 % | 8 % | 9 % | 16 % |
+| Títulos encontrados | 76 % | 88 % | 76 % | 85 % |
+| Títulos de más | 5 % | 6 % | 9 % | 13 % |
 | Celdas de tabla bien | 94 % | 98 % | 98 % | 98 % |
 | Columnas de texto bien | 92 % | 92 % | 86 % | 86 % |
 
@@ -87,6 +92,10 @@ En tablas, la mejora sale de las páginas usadas para ajustar; en las 40 de medi
 no hay ganancia y sale perfecta una tabla menos (28 de 36, antes 29). En otras 80 páginas con tablas, no usadas para ajustar y
 comparadas a ojo, cambian 20: unas 9 mejoran claramente, 1 empeora un poco y el
 resto apenas se nota.
+
+Los títulos se miden además en otras 50 páginas reservadas, de documentos
+distintos: encuentra 77 de 87 y sobran 17 de los 93 que marca, 8 de ellos en un
+solo organigrama. La versión anterior de la IA encontraba 76 y le sobraban 22.
 
 ### Formularios con texto
 
@@ -260,10 +269,13 @@ Lo hacen `ce-app`, la ventana, y `ce-edicion`, las correcciones.
   como en FineReader.
 - Se reconoce página a página: cada una se puede corregir mientras se leen las
   demás, y al detener no se pierde lo hecho.
-- Los bloques se dibujan, se mueven y cambian de tipo con el ratón. La zona nueva
-  se vuelve a leer. En las tablas se dividen, unen y borran filas y columnas.
+- Los bloques se dibujan, se mueven y cambian de tipo con el ratón. Un área se
+  puede leer como texto con sus títulos, imagen, tabla, formulario u otro tipo.
+- Las líneas de las tablas se ven sobre la página: un clic traza una entera y
+  arrastrando, solo un tramo. Se mueven, se quitan, y las celdas se combinan y se
+  separan. Si una línea nueva corta una palabra, se releen solo esas celdas.
 - Repaso de las palabras dudosas junto a su imagen. La IA aprende al cerrar el
-  documento o al abrir otro.
+  documento, al abrir otro o al reconocer más páginas.
 - Al reconocer un formulario, sus campos aparecen solos. «Detectar formulario» los
   añade a los recuadros dibujados sin cambiar estos.
 - Los recuadros de campos se guardan como plantilla y se colocan solos en los
@@ -283,6 +295,10 @@ Límites conocidos:
 - Las carpetas se saltan los PDF con contraseña. Hay que abrirlos uno a uno.
 - Al exportar solo entran las páginas reconocidas, salvo en PDF, que las lleva
   todas.
+- Las zonas aprendidas solo se repiten en páginas con el mismo impreso, y hacen
+  falta al menos ocho palabras en común.
+- Al estirar una tabla o leerla otra vez como «Tabla» se buscan sus líneas de nuevo y
+  se pierden las dibujadas. Para conservarlas está «Volver a leer la tabla».
 
 ## Cómo se comprueba
 

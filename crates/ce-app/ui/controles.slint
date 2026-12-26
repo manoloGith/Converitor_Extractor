@@ -60,6 +60,39 @@ export component BotonIcono inherits Rectangle {
     Tooltip { text: @markdown("\{root.texto}"); }
 }
 
+/// Como `BotonIcono`, pero puede quedarse marcado y llevar su nombre al lado.
+export component BotonHerramienta inherits Rectangle {
+    in property <image> icono;
+    in property <string> nombre;
+    in property <string> ayuda;
+    in property <bool> con-nombre;
+    in property <bool> activo: true;
+    in property <bool> marcado;
+    callback pulsado();
+
+    width: root.con-nombre ? rotulo.preferred-width + 34px : 28px;
+    height: 28px;
+    border-radius: 4px;
+    background: !root.activo ? transparent
+        : root.marcado ? Palette.accent-background.with-alpha(0.3)
+        : zona.has-hover ? Palette.foreground.with-alpha(0.1) : transparent;
+    opacity: root.activo ? 1 : 0.35;
+    accessible-role: button;
+    accessible-label: root.nombre;
+    accessible-description: root.ayuda;
+    accessible-enabled: root.activo;
+    accessible-checked: root.marcado;
+    accessible-action-default => { if root.activo { root.pulsado(); } }
+
+    Image { x: 5px; source: root.icono; width: 18px; height: 18px; colorize: Palette.foreground; }
+    rotulo := Text { x: 27px; visible: root.con-nombre; text: root.nombre; color: Palette.foreground; }
+    zona := TouchArea {
+        enabled: root.activo;
+        clicked => { root.pulsado(); }
+    }
+    Tooltip { text: @markdown("\{root.ayuda}"); }
+}
+
 export component Separador inherits Rectangle {
     width: 1px;
     background: Palette.border;

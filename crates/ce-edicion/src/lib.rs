@@ -12,13 +12,17 @@
 //! editor.deshacer();
 //! ```
 
+mod rejilla;
 mod tablas;
 mod texto;
+mod zona;
 
-use ce_modelo::{Bloque, Documento, OrigenTexto, Pagina, Palabra, Rect, TipoBloque};
+use ce_modelo::{Bloque, Control, Documento, Linea, Pagina, Palabra, Rect, Tabla, TipoBloque};
 use serde::{Deserialize, Serialize};
-pub use tablas::{CambioTabla, cambiar_tabla};
+pub use rejilla::celdas_entre;
+pub use tablas::{CambioTabla, Eje, cambiar_tabla};
 pub use texto::{escribir, texto_editable};
+pub use zona::{poner_controles, poner_zona};
 
 const MAX_DESHACER: usize = 100;
 
@@ -27,6 +31,9 @@ const MAX_DESHACER: usize = 100;
 pub struct Editor {
     original: Documento,
     actual: Documento,
+    /// Páginas corregidas tal como estaban la última vez que se aprendió de ellas.
+    #[serde(default)]
+    aprendidas: Vec<Pagina>,
     #[serde(skip)]
     hechos: Vec<Pagina>,
     #[serde(skip)]
@@ -51,7 +58,7 @@ pub fn es_texto(t: TipoBloque) -> bool {
 
 impl Editor {
     pub fn nuevo(doc: Documento) -> Self {
-        Self { original: doc.clone(), actual: doc, hechos: Vec::new(), deshechos: Vec::new() }
+        Self { original: doc.clone(), actual: doc, aprendidas: Vec::new(), hechos: Vec::new(), deshechos: Vec::new() }
     }
 
     pub fn documento(&self) -> &Documento {
@@ -76,6 +83,7 @@ impl Editor {
         // Lo que se podía deshacer en esa página ya no corresponde a lo que hay.
         self.hechos.retain(|p| p.numero != pagina.numero);
         self.deshechos.retain(|p| p.numero != pagina.numero);
+        self.aprendidas.retain(|p| p.numero != pagina.numero);
         for doc in [&mut self.original, &mut self.actual] {
             match doc.paginas.binary_search_by_key(&pagina.numero, |p| p.numero) {
                 Ok(i) => doc.paginas[i] = pagina.clone(),
@@ -148,7 +156,7 @@ impl Editor {
     }
 
     /// Cambia el tipo de un bloque. De texto a tabla o al revés hay que volver a
-    /// leer la zona y usar [`sustituir`](Self::sustituir); aquí una tabla que pasa
+    /// leer la zona y usar [`poner_zona`](Self::poner_zona); aquí una tabla que pasa
     /// a texto conserva sus celdas como renglones.
     pub fn cambiar_tipo(&mut self, pagina: u32, id: &str, tipo: TipoBloque, nivel: Option<u8>) -> bool {
         self.cambiar_bloque(pagina, id, |b| {
@@ -189,7 +197,9 @@ impl Editor {
         .is_some()
     }
 
-    pub fn cambiar_tabla(&mut self, pagina: u32, id: &str, cambio: CambioTabla) -> Result<(), &'static str> {
+    /// Cambia la cuadrícula de una tabla. Devuelve las celdas que conviene volver a
+    /// leer, como [`cambiar_tabla`].
+    pub fn cambiar_tabla(&mut self, pagina: u32, id: &str, cambio: CambioTabla) -> Result<Vec<usize>, &'static str> {
         let mut error = "el bloque no es una tabla";
         self.cambiar_bloque(pagina, id, |b| {
             let origen = (b.caja.x, b.caja.y);
@@ -219,39 +229,44 @@ impl Editor {
         .is_some()
     }
 
-    /// Añade un bloque leído de una zona nueva y devuelve su identificador.
+    /// Pone lo leído en una zona, que pueden ser varios bloques. Véase [`poner_zona`].
     ///
-    /// Las palabras que otros bloques tenían en esa zona pasan a ser del nuevo:
-    /// así se divide o se junta texto dibujando un recuadro.
-    pub fn anadir(&mut self, pagina: u32, mut nuevo: Bloque) -> Option<String> {
+    /// Las palabras que otros bloques tenían en ella pasan a ser de los nuevos: así se
+    /// divide o se junta texto dibujando un recuadro.
+    pub fn poner_zona(&mut self, pagina: u32, zona: &Rect, en_lugar_de: Option<&str>, nuevos: Vec<Bloque>, controles: Option<Vec<Control>>) -> Vec<String> {
         self.cambiar(pagina, |p| {
-            nuevo.id = id_libre(p);
-            let id = nuevo.id.clone();
-            let caja = nuevo.caja;
-            let (y, x) = (caja.y, caja.x);
-            let vaciado = quitar_palabras(p, &caja, None);
-            // Ocupa el sitio del bloque del que sale su texto o, si no, el que toca por altura.
-            let sitio = vaciado.unwrap_or_else(|| {
-                let debajo = |b: &Bloque| b.caja.y > y + 1.0 && b.caja.solape_x(&caja) > 0.0;
-                p.bloques
-                    .iter()
-                    .position(debajo)
-                    .or_else(|| p.bloques.iter().position(|b| b.caja.y > y && b.caja.x >= x))
-                    .unwrap_or(p.bloques.len())
-            });
-            p.bloques.insert(sitio.min(p.bloques.len()), nuevo);
-            Some(id)
+            // Si el bloque ya no está, se ha quitado mientras se leía.
+            if en_lugar_de.is_some_and(|id| p.bloques.iter().all(|b| b.id != id)) {
+                return None;
+            }
+            Some(poner_zona(p, zona, en_lugar_de, nuevos, controles))
         })
+        .unwrap_or_default()
     }
 
-    /// Cambia el contenido de un bloque por el que se ha leído en su zona nueva.
-    pub fn sustituir(&mut self, pagina: u32, id: &str, nuevo: Bloque) -> bool {
-        self.cambiar(pagina, |p| {
-            p.bloques.iter().find(|b| b.id == id)?;
-            quitar_palabras(p, &nuevo.caja, Some(id));
-            let b = p.bloques.iter_mut().find(|b| b.id == id)?;
-            *b = Bloque { id: id.into(), nivel: nuevo.nivel.or(b.nivel).filter(|_| nuevo.tipo == TipoBloque::Titulo), ..nuevo };
-            Some(())
+    /// Pone el texto leído de nuevo en unas celdas, buscadas por su caja.
+    ///
+    /// Forma parte del cambio que las dividió: se deshace con él. Las que ya no están
+    /// o no se han podido leer se quedan como estaban.
+    pub fn poner_celdas(&mut self, pagina: u32, id: &str, leidas: Vec<(Rect, Vec<Linea>)>) -> bool {
+        let bloque = self.actual.paginas.iter_mut().find(|p| p.numero == pagina).and_then(|p| p.bloques.iter_mut().find(|b| b.id == id));
+        let Some(t) = bloque.and_then(|b| b.tabla.as_mut()) else { return false };
+        let mut puestas = false;
+        for (caja, lineas) in leidas.into_iter().filter(|(_, l)| !l.is_empty()) {
+            if let Some(c) = t.celdas.iter_mut().find(|c| c.caja == caja) {
+                c.lineas = lineas;
+                puestas = true;
+            }
+        }
+        puestas
+    }
+
+    /// Cambia el texto de una tabla por el que se ha vuelto a leer con sus mismas líneas.
+    pub fn poner_tabla(&mut self, pagina: u32, id: &str, nueva: Tabla) -> bool {
+        self.cambiar_bloque(pagina, id, |b| {
+            let t = b.tabla.as_mut()?;
+            let igual = t.celdas.len() == nueva.celdas.len() && t.celdas.iter().zip(&nueva.celdas).all(|(a, b)| a.caja == b.caja);
+            igual.then(|| *t = nueva)
         })
         .is_some()
     }
@@ -327,28 +342,22 @@ impl Editor {
     }
 
     /// Lo que hay que enseñar a la IA: cómo estaba y cómo ha quedado.
-    ///
-    /// Del texto digital solo cuentan los tipos de bloque: si se cambia una
-    /// palabra que estaba bien leída, es otra redacción y no un error de lectura.
     pub fn correcciones(&self) -> Option<(Documento, Documento)> {
         let (mut antes, mut despues) = (self.original.clone(), self.actual.clone());
-        antes.paginas.retain(|p| self.editada(p.numero));
-        despues.paginas.retain(|p| self.editada(p.numero));
-        for (a, d) in antes.paginas.iter().zip(&mut despues.paginas) {
-            if a.origen == OrigenTexto::Digital {
-                for b in &mut d.bloques {
-                    if let Some(o) = a.bloques.iter().find(|o| o.id == b.id) {
-                        (b.lineas, b.tabla) = (o.lineas.clone(), o.tabla.clone());
-                    }
-                }
+        for p in &mut antes.paginas {
+            if let Some(a) = self.aprendidas.iter().find(|a| a.numero == p.numero) {
+                p.clone_from(a);
             }
         }
+        let cambiadas: Vec<u32> = antes.paginas.iter().filter(|p| self.pagina(p.numero) != Some(p)).map(|p| p.numero).collect();
+        antes.paginas.retain(|p| cambiadas.contains(&p.numero));
+        despues.paginas.retain(|p| cambiadas.contains(&p.numero));
         (!antes.paginas.is_empty()).then_some((antes, despues))
     }
 
     /// Marca lo corregido como aprendido, para no contarlo dos veces.
     pub fn dar_por_aprendido(&mut self) {
-        self.original = self.actual.clone();
+        self.aprendidas = self.actual.paginas.iter().filter(|p| self.editada(p.numero)).cloned().collect();
     }
 }
 
@@ -356,16 +365,16 @@ fn id_libre(p: &Pagina) -> String {
     (1..).map(|n| format!("p{}-n{n}", p.numero)).find(|id| p.bloques.iter().all(|b| b.id != *id)).expect("hay infinitos")
 }
 
-/// Quita de los demás bloques las palabras que caen en `zona`. Devuelve la posición
+/// Quita de los bloques las palabras que caen en `zona` y las que, en su borde, ya
+/// están entre las `leidas` (si no, saldrían dos veces). Devuelve la posición
 /// del primero que se ha quedado vacío, que desaparece, o la siguiente al primero recortado.
-fn quitar_palabras(p: &mut Pagina, zona: &Rect, salvo: Option<&str>) -> Option<usize> {
+fn quitar_palabras(p: &mut Pagina, zona: &Rect, leidas: &[Rect]) -> Option<usize> {
     let mut sitio = None;
     let mut i = 0;
     while i < p.bloques.len() {
         let b = &mut p.bloques[i];
-        let fuera = |r: &Rect| !zona.contiene(r.centro());
-        let ajeno = Some(b.id.as_str()) != salvo && b.tipo != TipoBloque::Imagen;
-        let recortable = ajeno && b.palabras().any(|w| !fuera(&w.caja));
+        let fuera = |r: &Rect| !zona.contiene(r.centro()) && !leidas.iter().any(|w| r.dentro_de(w) > 0.5);
+        let recortable = b.tipo != TipoBloque::Imagen && b.palabras().any(|w| !fuera(&w.caja));
         if !recortable {
             i += 1;
             continue;
@@ -504,25 +513,76 @@ mod pruebas {
             (30.0, ["p1-b1:uno dos/tres cuatro", "p1-n1:nuevo", "p1-b2:final"]),
         ] {
             let mut e = editor();
-            let id = e.anadir(1, bloque("", TipoBloque::Titulo, vec![linea("nuevo", y)]).con_caja(y)).unwrap();
-            assert_eq!(id, "p1-n1");
+            let nuevo = bloque("", TipoBloque::Titulo, vec![linea("nuevo", y)]);
+            assert_eq!(e.poner_zona(1, &zona(y, 10.0), None, vec![nuevo], None), ["p1-n1"]);
             assert_eq!(textos(&e), esperado);
         }
     }
 
-    impl Con for Bloque {}
-    trait Con: Into<Bloque> {
-        fn con_caja(self, y: f32) -> Bloque {
-            Bloque { caja: Rect { x: 0.0, y, ancho: 200.0, alto: 10.0 }, ..self.into() }
-        }
+    fn zona(y: f32, alto: f32) -> Rect {
+        Rect { x: 0.0, y, ancho: 200.0, alto }
     }
 
     #[test]
     fn agrandar_un_bloque_absorbe_al_vecino() {
         let mut e = editor();
-        let todo = Bloque { caja: Rect { x: 0.0, y: 0.0, ancho: 200.0, alto: 90.0 }, ..bloque("", TipoBloque::Parrafo, vec![linea("todo", 0.0)]) };
-        assert!(e.sustituir(1, "p1-b1", todo));
+        let todo = bloque("", TipoBloque::Parrafo, vec![linea("todo", 0.0)]);
+        assert_eq!(e.poner_zona(1, &zona(0.0, 90.0), Some("p1-b1"), vec![todo.clone()], None), ["p1-b1"]);
         assert_eq!(textos(&e), ["p1-b1:todo"]);
+        // Si se ha quitado mientras se leía, no vuelve.
+        e.borrar(1, "p1-b1");
+        assert!(e.poner_zona(1, &zona(0.0, 90.0), Some("p1-b1"), vec![todo], None).is_empty());
+    }
+
+    #[test]
+    fn una_imagen_leida_como_texto_da_varios_bloques() {
+        let foto = |y: f32, alto: f32| Bloque { caja: zona(y, alto), ..bloque("", TipoBloque::Imagen, vec![]) };
+        let titulo = |id: &str, y: f32| Bloque { nivel: Some(3), ..bloque(id, TipoBloque::Titulo, vec![linea("otro", y)]) };
+        let mut e = Editor::nuevo(documento(vec![
+            titulo("p1-b1", 0.0),
+            Bloque { id: "p1-b2".into(), ..foto(20.0, 100.0) },
+            Bloque { id: "p1-b3".into(), ..foto(90.0, 10.0) },
+            bloque("p1-b4", TipoBloque::Parrafo, vec![linea("final", 200.0)]),
+        ]));
+        let nuevos = vec![
+            Bloque { nivel: None, ..titulo("", 20.0) },
+            bloque("", TipoBloque::Parrafo, vec![linea("cuerpo", 40.0)]),
+            // Lo que hay dentro de la foto pequeña, que se queda.
+            bloque("", TipoBloque::Parrafo, vec![linea("rótulo", 90.0)]),
+        ];
+        let hueco = Control { tipo: ce_modelo::TipoControl::Hueco, caja: zona(60.0, 10.0), nombre: String::new(), valor: String::new(), marcado: false, confianza: 1.0 };
+        let ids = e.poner_zona(1, &zona(18.0, 104.0), None, nuevos, Some(vec![hueco.clone(), hueco]));
+        assert_eq!(ids, ["p1-n1", "p1-n2"]);
+        assert_eq!(textos(&e), ["p1-b1:otro", "p1-n1:otro", "p1-n2:cuerpo", "p1-b3:", "p1-b4:final"]);
+        assert_eq!(e.bloque(1, "p1-n1").unwrap().nivel, Some(3));
+        assert_eq!(e.pagina(1).unwrap().controles.len(), 1);
+        e.deshacer();
+        assert_eq!(textos(&e).len(), 4);
+    }
+
+    #[test]
+    fn las_celdas_leidas_forman_parte_del_cambio() {
+        let con_tabla = |t| Bloque { caja: zona(0.0, 40.0), tabla: Some(t), ..bloque("t", TipoBloque::Tabla, vec![]) };
+        let mut e = Editor::nuevo(documento(vec![con_tabla(tabla(&[&["1ABDON", "x"], &["2", "y"]]))]));
+        let leer = e.cambiar_tabla(1, "t", CambioTabla::Trazar { eje: Eje::Columnas, en: 7.0, desde: 0.0, hasta: 40.0 }).unwrap();
+        let celdas = |e: &Editor| e.bloque(1, "t").unwrap().tabla.clone().unwrap().celdas;
+        let caja = celdas(&e)[leer[1]].caja;
+        assert!(e.poner_celdas(1, "t", vec![(caja, vec![linea("ABDON", 5.0)]), (Rect::default(), vec![linea("no", 0.0)])]));
+        assert_eq!(celdas(&e)[1].texto(), "ABDON");
+        e.deshacer();
+        assert_eq!((celdas(&e).len(), celdas(&e)[0].texto()), (4, "1ABDON".into()));
+        // Una tabla leída con otras líneas llega tarde y no se pone.
+        assert!(!e.poner_tabla(1, "t", tabla(&[&["a", "b", "c"]])));
+        assert!(e.poner_tabla(1, "t", tabla(&[&["a", "b"], &["c", "d"]])));
+    }
+
+    #[test]
+    fn una_palabra_del_borde_no_sale_dos_veces() {
+        let mut e = editor();
+        // «final» está en y = 60 y mide 10: su centro queda justo fuera de la zona.
+        let nuevo = bloque("", TipoBloque::Parrafo, vec![linea("final", 60.0)]);
+        e.poner_zona(1, &Rect { x: 0.0, y: 65.5, ancho: 500.0, alto: 20.0 }, None, vec![nuevo], None);
+        assert_eq!(e.documento().texto().matches("final").count(), 1);
     }
 
     #[test]
@@ -539,17 +599,6 @@ mod pruebas {
         assert_eq!((antes.paginas.len(), despues.paginas.len()), (1, 1));
         e.dar_por_aprendido();
         assert!(e.correcciones().is_none());
-    }
-
-    #[test]
-    fn el_texto_digital_no_ensena_palabras() {
-        let mut doc = documento(vec![bloque("p1-b1", TipoBloque::Parrafo, vec![linea("enero", 0.0)])]);
-        doc.paginas[0].origen = OrigenTexto::Digital;
-        let mut e = Editor::nuevo(doc);
-        e.escribir(1, "p1-b1", "febrero");
-        let (_, despues) = e.correcciones().unwrap();
-        assert_eq!(despues.paginas[0].bloques[0].texto(), "enero");
-        assert_eq!(e.documento().texto(), "febrero");
     }
 
     #[test]
