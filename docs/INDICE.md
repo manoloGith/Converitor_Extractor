@@ -141,6 +141,22 @@ Los títulos se miden además en otras 50 páginas reservadas, de documentos
 distintos: encuentra 77 de 87 y sobran 17 de los 93 que marca, 8 de ellos en un
 solo organigrama. La versión anterior de la IA encontraba 76 y le sobraban 22.
 
+**Prueba con todos los cambios juntos.** Las cifras de arriba se midieron según se hacía cada
+cambio. Con todos a la vez, y el repaso de renglones dudosos incluido, las mismas 100 páginas dan:
+títulos encontrados, 87 %; títulos de más, 6 %; celdas bien, 98 %; columnas bien, 92 %. En las otras
+50, encuentra 77 de 87 títulos y sobran 19 de 98.
+
+En la muestra de 30 PDF reales (108 páginas), comparada con la versión anterior a las palabras
+dudosas, los títulos por IA, el manuscrito, las firmas y los formularios con texto:
+
+| | Antes | Ahora |
+| --- | ---: | ---: |
+| Palabras leídas | 33.221 | 33.790 |
+| Word con las mismas páginas que el original | 30 de 30 | 30 de 30 |
+| Palabras del Word a menos de unos 2 mm de su sitio | 71 % | 74 % |
+| Tiempo en 8 de los documentos (21 páginas) | 76 s | 89 s |
+| Memoria máxima en esos 8 | 939 MB | 1.034 MB |
+
 ### Formularios con texto
 
 En un formulario relleno, impreso y escaneado se mezclan recuadros, etiquetas

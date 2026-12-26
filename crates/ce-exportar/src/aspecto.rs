@@ -837,7 +837,8 @@ fn dar_estilo(vistas: &mut [PaginaVista], medidas: &[Vec<Vec<Medida>>]) {
 }
 
 /// Tamaño de cada palabra: el del bloque, salvo en los renglones que son
-/// claramente mayores o menores, como en un rótulo.
+/// claramente mayores o menores, como en un rótulo. En una tabla tienen que serlo mucho
+/// más, para que las celdas no salgan desiguales por un error de medida.
 fn tamanos_por_renglon(b: &Bloque, medidas: &[Medida], fuente: &str, comun: f32) -> Vec<f32> {
     let mut medidas = medidas.iter();
     let mut salida = Vec::with_capacity(medidas.len());
@@ -853,7 +854,8 @@ fn tamanos_por_renglon(b: &Bloque, medidas: &[Medida], fuente: &str, comun: f32)
             .collect();
         let propio = mediana(&mut alturas).map(|a| (a / metricas::altura_mayuscula(fuente)).min(l.caja.alto))
             .or_else(|| mediana(&mut anchos).map(|a| a.min(0.8 * l.caja.alto)));
-        let distinto = propio.filter(|t| b.tabla.is_none() && letras >= 4 && !(0.75..1.3).contains(&(t / comun)));
+        let parecidos = if b.tabla.is_some() { 0.5..1.8 } else { 0.75..1.3 };
+        let distinto = propio.filter(|t| letras >= 4 && !parecidos.contains(&(t / comun)));
         salida.extend(std::iter::repeat_n(distinto.unwrap_or(comun), n));
     }
     salida

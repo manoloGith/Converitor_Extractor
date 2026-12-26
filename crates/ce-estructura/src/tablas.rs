@@ -367,7 +367,8 @@ fn partir_por_bordes(p: Palabra, celdas: &[Celda]) -> Vec<Palabra> {
         return vec![p];
     }
     let y = p.caja.centro().1;
-    let margen = 0.25 * p.caja.alto;
+    // La caja de una palabra se sale un poco de sus letras: tiene que asomar más de media.
+    let margen = (0.25 * p.caja.alto).max(0.6 * p.caja.ancho / letras.len() as f32);
     let borde = celdas
         .iter()
         .filter(|c| y > c.caja.y && y < c.caja.abajo())
@@ -608,6 +609,16 @@ mod pruebas {
         assert!(fuera.is_empty());
         let textos: Vec<String> = t.celdas.iter().map(Celda::texto).collect();
         assert_eq!(textos, ["1", "ABDON", "23", "BLANC"]);
+    }
+
+    #[test]
+    fn no_corta_la_primera_letra_de_una_palabra_que_solo_roza_el_borde() {
+        let s = [h(0.0, 0.0, 200.0), h(20.0, 0.0, 200.0), h(40.0, 0.0, 200.0),
+            v(0.0, 0.0, 40.0), v(30.0, 0.0, 40.0), v(200.0, 0.0, 40.0)];
+        let mut t = tablas_con_bordes(&s).remove(0).1;
+        let apellido = Palabra { caja: Rect { x: 27.0, y: 4.0, ancho: 34.6, alto: 11.5 }, ..palabra("OLIVAS", 0.0, 0.0) };
+        rellenar(&mut t, vec![palabra("154", 4.0, 5.0), apellido]);
+        assert_eq!((t.celdas[0].texto().as_str(), t.celdas[1].texto().as_str()), ("154", "OLIVAS"));
     }
 
     #[test]

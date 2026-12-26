@@ -106,6 +106,15 @@ pub(crate) fn siguiente<'a>(fichas: &'a [Ficha], f: &Ficha, zona: &Rect) -> Opti
         .filter(|g| !g.fija && !dentro(&g.caja, zona) && g.caja.x - f.caja.derecha() < 0.7 * f.caja.alto)
 }
 
+/// Palabra de la misma frase que va justo antes, a la izquierda.
+pub(crate) fn anterior<'a>(fichas: &'a [Ficha], f: &Ficha) -> Option<&'a Ficha> {
+    fichas
+        .iter()
+        .filter(|g| g.grupo == f.grupo && g.caja.x < f.caja.x && mismo_renglon(&g.caja, &f.caja))
+        .max_by(|a, b| a.caja.x.total_cmp(&b.caja.x))
+        .filter(|g| !g.fija && !g.texto.ends_with(':') && f.caja.x - g.caja.derecha() < 0.7 * f.caja.alto)
+}
+
 /// Renglón siguiente del mismo párrafo o celda.
 pub(crate) fn renglon_debajo<'a>(fichas: &'a [Ficha], renglon: &[&Ficha]) -> Option<Vec<&'a Ficha>> {
     let u = *renglon.last()?;

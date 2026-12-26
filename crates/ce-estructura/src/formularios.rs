@@ -298,6 +298,26 @@ pub fn hay_formulario(recuadros: &[Rect], zona: &Rect) -> bool {
     recuadros.iter().filter(|r| zona.contiene(r.centro())).filter(suelto).count() >= 3
 }
 
+/// Si los recuadros de una zona, aunque estén separados, son las casillas de una cuadrícula:
+/// muchos y del mismo ancho, en varias filas y columnas. Es una tabla, como un plan de
+/// estudios, y no un formulario, donde cada recuadro es tan ancho como su dato.
+///
+/// No hace falta que estén todos: de los rellenos de color solo se ve algún borde.
+pub fn es_cuadricula(recuadros: &[Rect], zona: &Rect) -> bool {
+    let dentro: Vec<&Rect> = recuadros.iter().filter(|r| zona.contiene(r.centro())).collect();
+    let mut anchos: Vec<f32> = dentro.iter().map(|r| r.ancho).collect();
+    anchos.sort_by(f32::total_cmp);
+    let Some(&ancho) = anchos.get(anchos.len() / 2) else { return false };
+    let iguales: Vec<&&Rect> = dentro.iter().filter(|r| (r.ancho - ancho).abs() < 0.1 * ancho).collect();
+    let distintos = |valor: fn(&Rect) -> f32| {
+        let mut v: Vec<f32> = iguales.iter().map(|r| valor(r)).collect();
+        v.sort_by(f32::total_cmp);
+        1 + v.windows(2).filter(|p| p[1] - p[0] > CERCA).count()
+    };
+    // Las casillas de una letra o una cifra también son todas iguales, pero muy estrechas.
+    ancho > 30.0 && iguales.len() >= 8 && iguales.len() * 10 >= 8 * dentro.len() && distintos(|r| r.x) >= 3 && distintos(|r| r.y) >= 3
+}
+
 #[cfg(test)]
 mod pruebas {
     use super::*;
@@ -324,6 +344,16 @@ mod pruebas {
         let marco = Rect::desde_bordes(40.0, 80.0, 410.0, 140.0);
         let segmentos: Vec<Segmento> = [a, b, marco].iter().flat_map(caja).collect();
         assert_eq!(recuadros(&segmentos), [a, b]);
+    }
+
+    #[test]
+    fn una_cuadricula_no_es_un_formulario() {
+        let zona = Rect::desde_bordes(0.0, 0.0, 600.0, 400.0);
+        let casilla = |c: usize, f: usize, ancho: f32| Rect { x: 20.0 + 120.0 * c as f32, y: 20.0 + 40.0 * f as f32, ancho, alto: 25.0 };
+        let en_filas = |ancho: fn(usize, usize) -> f32| -> Vec<Rect> { (0..12).map(|i| casilla(i % 4, i / 4, ancho(i % 4, i / 4))).collect() };
+        assert!(es_cuadricula(&en_filas(|_, _| 100.0), &zona));
+        assert!(!es_cuadricula(&en_filas(|c, f| 40.0 + 15.0 * ((c + f) % 4) as f32), &zona));
+        assert!(!es_cuadricula(&en_filas(|_, _| 100.0)[..7], &zona));
     }
 
     #[test]

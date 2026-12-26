@@ -45,7 +45,8 @@ pub fn esta_leido(trazo: &Rect, leida: &Rect) -> bool {
 
 /// Ajusta el alto de una caja, en píxeles, al renglón que tiene en el centro.
 ///
-/// La caja de un renglón que el OCR ve inclinado abarca parte de los vecinos.
+/// La caja de un renglón que el OCR ve inclinado abarca parte de los vecinos. Si solo se
+/// distingue una raya, como con letras claras encima de un marco, se deja como está.
 pub fn cenir(imagen: &RgbImage, caja: &Rect) -> Rect {
     let (y0, filas) = tinta_por_fila(imagen, caja);
     let alto = filas.len();
@@ -58,6 +59,11 @@ pub fn cenir(imagen: &RgbImage, caja: &Rect) -> Rect {
             _ => tramos.push((n, i, i)),
         }
     }
+    let raya = |t: &(usize, usize, usize)| {
+        let gruesa = t.2 - t.1 + 1;
+        gruesa <= 1 + alto / 8 && t.0 as f32 > 0.9 * caja.ancho * gruesa as f32
+    };
+    tramos.retain(|t| !raya(t));
     let maximo = tramos.iter().map(|t| t.0).max().unwrap_or(0);
     let centro = alto as i64;
     let lejos = |t: &&(usize, usize, usize)| if t.1 as i64 * 2 <= centro && centro <= t.2 as i64 * 2 { 0 } else { ((t.1 + t.2) as i64 - centro).abs() };
@@ -165,5 +171,17 @@ mod pruebas {
         let caja = cenir(&imagen, &Rect { y: 18.0, alto: 48.0, ..suyo });
         assert!(caja.y >= 38.0 && caja.abajo() <= 57.0, "{caja:?}");
         assert_eq!(franja_de_letras(&imagen, &caja), suyo);
+    }
+
+    #[test]
+    fn no_cine_la_caja_a_la_raya_de_un_marco() {
+        let mut imagen = RgbImage::from_pixel(300, 100, image::Rgb([255; 3]));
+        // Letras amarillas, que no se distinguen junto a una raya negra.
+        for (x, y) in (20..120).step_by(10).flat_map(|x| (20..34).map(move |y| (x, y))) {
+            imagen.put_pixel(x, y, image::Rgb([255, 230, 120]));
+        }
+        (0..300).for_each(|x| (40..42).for_each(|y| imagen.put_pixel(x, y, image::Rgb([0; 3]))));
+        let caja = Rect { x: 18.0, y: 15.0, ancho: 104.0, alto: 28.0 };
+        assert_eq!(cenir(&imagen, &caja), caja);
     }
 }
