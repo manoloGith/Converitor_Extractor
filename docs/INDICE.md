@@ -72,7 +72,7 @@ mejoras de tablas escaneadas.
 | Columnas de texto bien | 92 % | 92 % | 86 % | 86 % |
 
 En tablas, la mejora sale de las páginas usadas para ajustar; en las 40 de medir
-no hay diferencia. En otras 80 páginas con tablas, no usadas para ajustar y
+no hay ganancia y sale perfecta una tabla menos (28 de 36, antes 29). En otras 80 páginas con tablas, no usadas para ajustar y
 comparadas a ojo, cambian 20: unas 9 mejoran claramente, 1 empeora un poco y el
 resto apenas se nota.
 
