@@ -110,7 +110,7 @@ fn encajar(renglones: &[Renglon], original: f32, justificado: bool) -> Ajuste {
     } else {
         let maximo = renglones.iter().filter(|r| r.siguiente > 0.0).map(con_siguiente).fold(f32::MAX, f32::min);
         // Lejos de los dos límites, por si el equipo tiene otra versión de la fuente.
-        (original.max(minimo + (0.4 * (maximo - minimo)).clamp(0.5, 4.0)), 0.0)
+        (original.max(minimo + (0.4 * (maximo - minimo)).clamp(0.5, 4.0 + 0.03 * minimo)), 0.0)
     };
     let finales = renglones.iter().map(|r| {
         let encoge = if justificado { ENCOGE * r.espacios } else { 0.0 };
@@ -313,7 +313,8 @@ impl Creador<'_> {
             letras += t.texto.chars().count() as f32;
         }
         let proporcion = if letras >= 3.0 && calculado > 0.0 { medido / calculado } else { 1.0 };
-        let escala = if proporcion < 0.97 { proporcion.max(0.4) } else { 1.0 };
+        // Word solo admite porcentajes enteros.
+        let escala = if proporcion < 0.97 { (proporcion.max(0.4) * 100.0).floor() / 100.0 } else { 1.0 };
         let espaciado = if proporcion > 1.04 && letras >= 5.0 && f.suelo.is_none() { ((medido - calculado) / letras * 20.0).round() / 20.0 } else { 0.0 };
 
         // Anchura de cada renglón tal como lo escribirá Word.
@@ -353,7 +354,8 @@ impl Creador<'_> {
         if !centrado && !a_la_derecha {
             renglones[0].ancho += sangria;
         }
-        let justificado = f.alineacion == Alineacion::Justificado && n > 1;
+        // Con una o dos palabras por renglón, no hay espacios que repartir.
+        let justificado = f.alineacion == Alineacion::Justificado && n > 1 && tramos.len() > 2 * n;
         let Ajuste { mut ancho, separacion, finales } = encajar(&renglones, derecha - izquierda, justificado);
         if n == 1 {
             // Un solo renglón: se deja sitio de sobra para que no se parta.
@@ -405,8 +407,9 @@ impl Creador<'_> {
                 }
             }
         }
-        let antes = (antes as f32 * self.plan.huecos()).round() as i32;
-        let paso = (paso as f32 * self.plan.renglones()).round() as i32;
+        self.medidas.huecos += antes as f32 / 20.0;
+        let antes = (antes as f32 * self.plan.huecos).round() as i32;
+        let paso = (paso as f32 * self.plan.renglones).round() as i32;
 
         let mut p = String::from("<w:p><w:pPr>");
         if !f.estilo.is_empty() {

@@ -3,3 +3,4 @@
 /salida
 *.perfil.json
 /dist
+__pycache__/

@@ -2,6 +2,7 @@
 
 mod continuo;
 mod coser;
+mod modelo;
 mod numeracion;
 mod pagina;
 mod paquete;
@@ -67,12 +68,12 @@ pub fn variantes(doc: &Documento, carpeta: &Path, imagenes: &dyn Imagenes) -> Re
     let (fuente, tamano) = letra_normal(&vistas);
     let mut csv = format!("pagina,forma,{}\n", plan::RASGOS.join(","));
     for v in &vistas {
-        for (n, plan) in plan::candidatos(v).into_iter().enumerate() {
+        let hay_marginales = v.pagina.bloques.iter().any(|b| b.tipo.es_marginal());
+        for (n, (plan, medidas)) in Creador::nuevo(&opciones, tamano).formas(v, hay_marginales).into_iter().enumerate() {
             let mut creador = Creador::nuevo(&opciones, tamano);
             creador.plan = plan;
-            let hay_marginales = v.pagina.bloques.iter().any(|b| b.tipo.es_marginal());
             let cuerpo = coser::coser(&creador.pagina(v, hay_marginales, true));
-            let rasgos = plan::rasgos(v, &creador.plan, &creador.medidas).map(|r| r.to_string());
+            let rasgos = plan::rasgos(v, &creador.plan, &medidas).map(|r| r.to_string());
             csv += &format!("{},{n},{}\n", v.pagina.numero, rasgos.join(","));
             let datos = creador.paquete.cerrar(&cuerpo, &paquete::estilos(&fuente, tamano), "")?;
             guardar(&carpeta.join(format!("{}-{n}.docx", v.pagina.numero)), &datos)?;
@@ -142,6 +143,8 @@ impl<'a> Creador<'a> {
 struct Medidas {
     /// Distancia de cada párrafo a su altura en el original.
     desvios: Vec<f32>,
+    /// Suma de los huecos entre párrafos.
+    huecos: f32,
     /// Tablas invisibles que ponen unos bloques al lado de otros.
     tablas: usize,
     /// Altura a la que acaba el texto, como parte de la de la página.

@@ -18,13 +18,14 @@ from pathlib import Path
 import lightgbm as lgb
 import numpy as np
 
-# Lo que tiene que ganar una forma para que compense usar cuadros de texto. Son
-# las mismas que COSTE_* en plan.rs.
-COSTE_TEXTO = 0.25
-COSTE_CUADRO = 0.025
+# Lo que tiene que ganar una forma para que compense usar cuadros de texto: todo
+# el texto en cuadros o alguno. Son
+# las mismas cifras que en plan.rs.
+COSTE_TEXTO = 0.1
+COSTE_CUADRO = 0.02
 AJUSTES = dict(
-    objective="huber", alpha=0.2, learning_rate=0.05, num_leaves=12, min_child_samples=25,
-    feature_fraction=0.7, bagging_fraction=0.8, bagging_freq=1, lambda_l2=5.0, verbose=-1, seed=1, num_threads=1,
+    objective="l2", learning_rate=0.05, num_leaves=16, min_child_samples=25,
+    feature_fraction=0.7, bagging_fraction=0.8, bagging_freq=1, lambda_l2=5.0, verbose=-1, seed=1, num_threads=1,  # Más hilos no ganan nada con tan pocos datos.
 )
 ARBOLES = 150
 

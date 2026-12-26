@@ -56,6 +56,20 @@ impl Maqueta {
         sueltos
     }
 
+    /// Bloques encajados entre otros, que no se pueden poner encima, debajo ni al lado.
+    fn encajados(&self, indices: &[usize]) -> Vec<usize> {
+        let mut v = Vec::new();
+        for franja in self.separar(indices, true) {
+            let columnas = self.separar(&franja, false);
+            if columnas.len() > 1 {
+                v.extend(columnas.iter().flat_map(|c| self.encajados(c)));
+            } else if franja.len() > 1 {
+                v.extend(franja);
+            }
+        }
+        v
+    }
+
     /// Separa donde ningún bloque cruza, por filas o por columnas.
     fn separar(&self, indices: &[usize], por_filas: bool) -> Vec<Vec<usize>> {
         let lados = |i: usize| {
@@ -308,7 +322,12 @@ impl Creador<'_> {
         };
         let (fijos, seguidos): (Vec<usize>, Vec<usize>) =
             cuerpo.iter().partition(|&&i| self.plan.fijos[i] || es_dibujo(&p.bloques[i]) && pisa(i));
-        for i in fijos {
+        // Una imagen metida entre el texto se ancla: seguida, lo empujaría hacia abajo.
+        let (encajadas, seguidos): (Vec<usize>, Vec<usize>) = {
+            let encajados = maqueta.encajados(&seguidos);
+            seguidos.into_iter().partition(|i| es_dibujo(&p.bloques[*i]) && encajados.contains(i))
+        };
+        for i in fijos.into_iter().chain(encajadas) {
             let dibujo = self.fijo(v, i);
             self.anclados += &dibujo;
         }
@@ -495,7 +514,8 @@ impl Creador<'_> {
         let anclados = std::mem::take(&mut self.anclados);
         let alto = (techo - *cursor).max(0.05);
         *cursor += alto;
-        hueco(alto * self.plan.huecos(), &anclados)
+        self.medidas.huecos += alto;
+        hueco(alto * self.plan.huecos, &anclados)
     }
 
     fn bloque(&mut self, v: &PaginaVista, i: usize, region: Region, cursor: &mut f32) -> String {
@@ -510,7 +530,8 @@ impl Creador<'_> {
             let Some(recorte) = &v.recortes[i] else { return String::new() };
             let antes = (b.caja.y - *cursor).max(0.0);
             *cursor += antes + b.caja.alto;
-            let antes = vigesimas(antes * self.plan.huecos());
+            self.medidas.huecos += antes;
+            let antes = vigesimas(antes * self.plan.huecos);
             let dibujo = self.paquete.imagen(recorte, &b.caja, &b.texto(), Sitio::EnLinea);
             let anclados = std::mem::take(&mut self.anclados);
             return format!(

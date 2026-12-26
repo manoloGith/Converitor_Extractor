@@ -3,40 +3,35 @@
 //! Lo normal es que todo el texto vaya en párrafos seguidos. Un cuadro de texto
 //! solo compensa si sin él la página se descoloca, como en un cartel o un mapa.
 
-use super::Medidas;
+use super::{Creador, Medidas, modelo};
 use super::pagina::{Maqueta, son_columnas_de_texto};
 use super::parrafo::tamano;
 use crate::aspecto::{PaginaVista, es_dibujo};
 
-/// Cuánto se aprietan los huecos y los renglones para no pasar de página.
+/// Parte que se conserva de los huecos y de los renglones, para no pasar de página.
 const APRETAR: [(f32, f32); 3] = [(1.0, 1.0), (0.85, 0.985), (0.6, 0.96)];
+/// Puntos que conviene dejar libres al final de la página.
+const LIBRE: f32 = 20.0;
 
 /// Una forma de montar la página.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Plan {
     /// Bloques que van fijos en su sitio en vez de seguidos.
     pub fijos: Vec<bool>,
-    nivel: usize,
+    /// Parte que se conserva de los huecos entre párrafos.
+    pub huecos: f32,
+    /// Parte que se conserva de la distancia entre renglones.
+    pub renglones: f32,
 }
 
 impl Plan {
     pub fn seguido(bloques: usize) -> Self {
-        Self { fijos: vec![false; bloques], nivel: 0 }
-    }
-
-    /// Parte que se conserva de los huecos entre párrafos.
-    pub fn huecos(&self) -> f32 {
-        APRETAR[self.nivel].0
-    }
-
-    /// Parte que se conserva de la distancia entre renglones.
-    pub fn renglones(&self) -> f32 {
-        APRETAR[self.nivel].1
+        Self { fijos: vec![false; bloques], huecos: 1.0, renglones: 1.0 }
     }
 }
 
-/// Formas posibles de una página, de la que menos cuadros usa a la que más.
-pub fn candidatos(v: &PaginaVista) -> Vec<Plan> {
+/// Qué bloques pueden ir fijos, de ninguno a todos.
+fn repartos(v: &PaginaVista) -> Vec<Vec<bool>> {
     let bloques = &v.pagina.bloques;
     let n = bloques.len();
     let con_texto: Vec<usize> =
@@ -60,21 +55,13 @@ pub fn candidatos(v: &PaginaVista) -> Vec<Plan> {
     anadir(&al_lado.iter().copied().filter(|&i| palabras(i) <= 4).collect::<Vec<_>>());
     anadir(&al_lado);
     anadir(&con_texto);
-    let todos = grupos.len() - 1;
-    let mut planes = Vec::new();
-    for (g, fijos) in grupos.into_iter().enumerate() {
-        // Con todo fijo no hay nada que apretar.
-        for nivel in 0..if g == todos && g > 0 { 1 } else { APRETAR.len() } {
-            planes.push(Plan { fijos: fijos.clone(), nivel });
-        }
-    }
-    planes
+    grupos
 }
 
 /// Lo que el modelo ve de una página y de una forma de montarla.
-pub const RASGOS: [&str; 24] = [
+pub const RASGOS: [&str; 25] = [
     "bloques", "palabras", "renglones", "en_tablas", "tablas", "fondo", "aspecto", "escaneada", "dibujos", "reglas",
-    "sueltos", "densidad", "letra", "al_lado", "columnas", "marginales", "sin_sitio", "en_cuadros", "cuadros", "nivel", "desvio", "desvio_mayor",
+    "sueltos", "densidad", "letra", "al_lado", "columnas", "marginales", "sin_sitio", "en_cuadros", "cuadros", "huecos", "renglon", "desvio", "desvio_mayor",
     "fin", "invisibles",
 ];
 
@@ -117,7 +104,8 @@ pub fn rasgos(v: &PaginaVista, plan: &Plan, medidas: &Medidas) -> [f32; RASGOS.l
         parte(&maqueta.sueltos(&con_texto)),
         parte(&fijos),
         logaritmo(fijos.len()),
-        plan.nivel as f32,
+        plan.huecos,
+        plan.renglones,
         medidas.desvios.iter().map(|d| d.min(50.0)).sum::<f32>() / n,
         medidas.desvios.iter().copied().fold(0.0, f32::max).min(200.0),
         medidas.fin,
@@ -125,11 +113,55 @@ pub fn rasgos(v: &PaginaVista, plan: &Plan, medidas: &Medidas) -> [f32; RASGOS.l
     ]
 }
 
-impl super::Creador<'_> {
-    /// Elige cómo montar una página.
-    pub fn elegir(&self, v: &PaginaVista, _hay_marginales: bool) -> Plan {
-        let planes = candidatos(v);
-        let n: usize = std::env::var("CEP").ok().and_then(|n| n.parse().ok()).unwrap_or(0);
-        planes[n.min(planes.len() - 1)].clone()
+/// Lo que tiene que ganar una página para que compense tener todo su texto en
+/// cuadros, y para que compense tener alguno. Los usa también `entrenar.py`.
+const COSTE_TEXTO: f32 = 0.1;
+const COSTE_CUADRO: f32 = 0.02;
+
+fn coste(rasgos: &[f32; RASGOS.len()]) -> f32 {
+    let rasgo = |nombre: &str| RASGOS.iter().position(|r| *r == nombre).map_or(0.0, |i| rasgos[i]);
+    COSTE_TEXTO * rasgo("en_cuadros") + if rasgo("cuadros") > 0.0 { COSTE_CUADRO } else { 0.0 }
+}
+
+impl Creador<'_> {
+    /// Formas posibles de una página, de la que menos cuadros usa a la que más, con
+    /// lo que se calcula al escribirlas de prueba.
+    pub fn formas(&self, v: &PaginaVista, hay_marginales: bool) -> Vec<(Plan, Medidas)> {
+        let probar = |plan: Plan| {
+            let mut prueba = Creador::nuevo(self.opciones, self.tamano);
+            prueba.paquete.simulado = true;
+            prueba.plan = plan;
+            prueba.pagina(v, hay_marginales, true);
+            (prueba.plan, prueba.medidas)
+        };
+        let repartos = repartos(v);
+        let ultimo = repartos.len() - 1;
+        let mut formas = Vec::new();
+        for (n, fijos) in repartos.into_iter().enumerate() {
+            // Con todo fijo no hay nada que apretar.
+            let niveles = if n == ultimo && n > 0 { &APRETAR[..1] } else { &APRETAR[..] };
+            for &(huecos, renglones) in niveles {
+                formas.push(probar(Plan { fijos: fijos.clone(), huecos, renglones }));
+            }
+            let normal = &formas[formas.len() - niveles.len()].1;
+            let falta = LIBRE - v.pagina.alto * (1.0 - normal.fin);
+            if niveles.len() > 1 && falta > 0.0 && normal.huecos > 0.0 {
+                // Llega al final de la página: se quita de los huecos justo lo que falta.
+                let huecos = (1.0 - falta / normal.huecos).max(0.3);
+                formas.push(probar(Plan { fijos, huecos, renglones: 1.0 }));
+            }
+        }
+        formas
+    }
+
+    /// Compara cada forma con la página original y se queda con la que el modelo
+    /// cree que se parecerá más con menos cuadros.
+    pub fn elegir(&self, v: &PaginaVista, hay_marginales: bool) -> Plan {
+        let valor = |(plan, medidas): (Plan, Medidas)| {
+            let rasgos = rasgos(v, &plan, &medidas);
+            (modelo::parecido(&rasgos) - coste(&rasgos), plan)
+        };
+        let mejor = self.formas(v, hay_marginales).into_iter().map(valor).reduce(|a, b| if b.0 > a.0 { b } else { a });
+        mejor.map_or_else(|| Plan::seguido(v.pagina.bloques.len()), |(_, plan)| plan)
     }
 }
