@@ -11,6 +11,7 @@ repository = "https://github.com/manoloGith/Converitor_Extractor"
 
 [workspace.dependencies]
 ce-modelo = { path = "crates/ce-modelo" }
+ce-entrada = { path = "crates/ce-entrada" }
 ce-pdf = { path = "crates/ce-pdf" }
 ce-ocr = { path = "crates/ce-ocr" }
 ce-estructura = { path = "crates/ce-estructura" }
@@ -22,6 +23,7 @@ ce-exportar = { path = "crates/ce-exportar" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+lopdf = { version = "0.48", default-features = false }
 thiserror = "2"
 oar-ocr = { version = "=0.12.0", default-features = false, features = ["simd"] }
 # load-dynamic: onnxruntime.dll se carga al arrancar, no hace falta para compilar.

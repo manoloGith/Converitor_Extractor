@@ -7,7 +7,7 @@ use crate::{Dialogo, FilaLote, PedidoLote, Programa, Ventana};
 use ce_campos::{Plantilla, Registro, extraer_automatico};
 use ce_exportar::{ErrorExportar, ImagenesPdf, excel, pdf, word};
 use ce_modelo::Documento;
-use ce_nucleo::pdf::LectorPdf;
+use ce_nucleo::pdf::{LectorPdf, entrada};
 use ce_nucleo::{ErrorNucleo, rutas};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::path::{Path, PathBuf};
@@ -66,7 +66,7 @@ fn escribir(origen: &Origen, doc: &Documento, destino: &Path, formato: Formato, 
 
 // ---- Carpeta entera ----
 
-/// Encargo de convertir muchos PDF.
+/// Encargo de convertir muchos documentos.
 pub struct Lote {
     archivos: Vec<PathBuf>,
     /// Carpeta de la que salen: en el destino se repiten sus subcarpetas.
@@ -78,13 +78,13 @@ pub struct Lote {
     campos: bool,
     /// Vacío para usar los campos del formulario.
     plantillas: Vec<Plantilla>,
-    /// En cada PDF se usa la que más se parece; si ninguna, los campos del formulario.
+    /// En cada documento se usa la que más se parece; si ninguna, los campos del formulario.
     automatica: bool,
     varios: bool,
 }
 
-/// Los PDF de una carpeta, por orden alfabético. Deja fuera los que ya creó el programa.
-fn buscar_pdf(carpeta: &Path, subcarpetas: bool, salida: &Path) -> std::io::Result<Vec<PathBuf>> {
+/// Los PDF, imágenes y PostScript de una carpeta, por orden alfabético. Deja fuera los que ya creó el programa.
+fn buscar_documentos(carpeta: &Path, subcarpetas: bool, salida: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut encontrados = Vec::new();
     let mut por_mirar = vec![carpeta.to_path_buf()];
     while let Some(c) = por_mirar.pop() {
@@ -101,7 +101,7 @@ fn buscar_pdf(carpeta: &Path, subcarpetas: bool, salida: &Path) -> std::io::Resu
                 if subcarpetas && ruta != salida {
                     por_mirar.push(ruta);
                 }
-            } else if nombre.ends_with(".pdf") && !nombre.ends_with(TERMINACION_PDF) {
+            } else if entrada::admitido(&ruta) && !nombre.ends_with(TERMINACION_PDF) {
                 encontrados.push(ruta);
             }
         }
@@ -146,9 +146,9 @@ impl Taller {
             (self.avisar)(Aviso::EnLote { fila, estado, detalle });
         }
         self.cancelar.store(false, Ordering::Relaxed);
-        let mut resumen = format!("{}{}.", if detenido { "Detenido. " } else { "" }, plural(bien, "PDF convertido", "PDF convertidos"));
+        let mut resumen = format!("{}{}.", if detenido { "Detenido. " } else { "" }, plural(bien, "documento convertido", "documentos convertidos"));
         if mal > 0 {
-            resumen += &format!(" {} con problemas.", plural(mal, "PDF", "PDF"));
+            resumen += &format!(" {} con problemas.", plural(mal, "documento", "documentos"));
         }
         if !registros.is_empty() {
             let destino = libre(&lote.salida, "Datos", ".xlsx");
@@ -262,7 +262,7 @@ pub fn preparar(ventana: &Ventana) {
     });
     p.on_abrir_lote(|| con_app(|a| a.abrir_lote()));
     p.on_elegir_carpeta_lote(|| {
-        dialogo(|_, d| d.set_title("Carpeta con los PDF"), Elegir::Carpeta, |r| {
+        dialogo(|_, d| d.set_title("Carpeta con los documentos"), Elegir::Carpeta, |r| {
             con_app(move |a| {
                 if !a.lote.elegida {
                     a.lote.salida = Some(r.join("Convertidos"));
@@ -314,7 +314,7 @@ impl App {
     fn exportar(&mut self, destino: PathBuf, formato: Formato, resaltar: bool, solo_esta: bool) {
         self.volcar();
         if mismo_archivo(&destino, &self.origen.ruta) {
-            return self.decir_error("Elige otro nombre: ese es el PDF que tienes abierto y no se debe pisar.");
+            return self.decir_error("Elige otro nombre: ese es el documento que tienes abierto y no se debe pisar.");
         }
         let mut doc = self.editor.documento().clone();
         if solo_esta {
@@ -354,10 +354,10 @@ impl App {
 
     fn listar_lote(&mut self) {
         let (Some(carpeta), Some(salida)) = (&self.lote.carpeta, &self.lote.salida) else { return };
-        let (archivos, resumen) = match buscar_pdf(carpeta, self.lote.subcarpetas, salida) {
-            Ok(a) if a.is_empty() => (a, "En esa carpeta no hay ningún PDF.".to_string()),
+        let (archivos, resumen) = match buscar_documentos(carpeta, self.lote.subcarpetas, salida) {
+            Ok(a) if a.is_empty() => (a, "En esa carpeta no hay ningún PDF, imagen ni PostScript.".to_string()),
             Ok(a) => {
-                let n = plural(a.len(), "PDF", "PDF");
+                let n = plural(a.len(), "documento", "documentos");
                 (a, n + ".")
             }
             Err(e) => (Vec::new(), format!("No se puede leer la carpeta: {e}")),
@@ -442,15 +442,15 @@ mod pruebas {
         let salida = base.join("Convertidos");
         std::fs::create_dir_all(base.join("sub")).unwrap();
         std::fs::create_dir_all(&salida).unwrap();
-        for n in ["b.pdf", "A.PDF", "a-con-texto.pdf", "nota.txt", "sub/c.pdf", "Convertidos/d.pdf"] {
+        for n in ["b.pdf", "A.PDF", "a-con-texto.pdf", "nota.txt", "foto.JPG", "sub/c.pdf", "Convertidos/d.pdf"] {
             std::fs::write(base.join(n), "").unwrap();
         }
         let nombres = |sub| -> Vec<String> {
-            let v = buscar_pdf(&base, sub, &salida).unwrap();
+            let v = buscar_documentos(&base, sub, &salida).unwrap();
             v.iter().map(|r| r.strip_prefix(&base).unwrap().to_string_lossy().replace('\\', "/")).collect()
         };
-        assert_eq!(nombres(false), ["A.PDF", "b.pdf"]);
-        assert_eq!(nombres(true), ["A.PDF", "b.pdf", "sub/c.pdf"]);
+        assert_eq!(nombres(false), ["A.PDF", "b.pdf", "foto.JPG"]);
+        assert_eq!(nombres(true), ["A.PDF", "b.pdf", "foto.JPG", "sub/c.pdf"]);
         assert_eq!(libre(&base, "b", ".docx"), base.join("b.docx"));
         assert_eq!(libre(&base, "b", ".pdf"), base.join("b (2).pdf"));
         assert!(mismo_archivo(&base.join("sub/../b.pdf"), &base.join("b.pdf")));

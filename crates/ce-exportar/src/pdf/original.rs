@@ -4,6 +4,7 @@ use super::capa::{self, Fuente, comprimido};
 use super::contenido::{Estado, IDENTIDAD, Orden, Recorte, multiplicar, recorrer, transformar};
 use crate::ErrorExportar;
 use ce_modelo::{Documento, OrigenTexto, Pagina, Rect};
+use ce_pdf::{ErrorPdf, entrada};
 use lopdf::xref::XrefEntry;
 use lopdf::{Dictionary, Document, LoadOptions, Object, ObjectId, Stream};
 use std::collections::HashSet;
@@ -20,7 +21,11 @@ pub fn crear(
     original: &Path,
     contrasena: Option<&str>,
 ) -> Result<(Document, Vec<String>), ErrorExportar> {
-    let datos = std::fs::read(original).map_err(|error| ErrorExportar::Leer { ruta: original.to_path_buf(), error })?;
+    // De una imagen o un PostScript se parte del PDF en el que se han convertido.
+    let datos = match entrada::abrir(original).map_err(ErrorPdf::from)? {
+        Some(pdf) => pdf.to_vec(),
+        None => std::fs::read(original).map_err(|error| ErrorExportar::Leer { ruta: original.to_path_buf(), error })?,
+    };
     let mut pdf = leer(&datos, contrasena)?;
     let mut avisos = Vec::new();
     if faltan_objetos(&pdf) {

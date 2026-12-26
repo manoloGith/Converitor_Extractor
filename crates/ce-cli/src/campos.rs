@@ -1,15 +1,16 @@
-//! Órdenes para sacar datos de los PDF con plantillas.
+//! Órdenes para sacar datos de los documentos con plantillas.
 
 use crate::Resultado;
 use ce_campos::{Campo, Estado, Plantilla, TipoCampo, buscar_habituales, detectar_formulario, guardar, leer, sugerir};
 use ce_modelo::Rect;
+use ce_nucleo::pdf::entrada::admitido;
 use ce_nucleo::{Config, Nucleo, Opciones, rutas};
 use clap::Args;
 use std::path::PathBuf;
 
 #[derive(Args)]
 pub struct Crear {
-    /// PDF de muestra
+    /// PDF, imagen o PostScript de muestra
     pdf: PathBuf,
     /// Zona en puntos: página:x,y,ancho,alto[:nombre[:tipo]]. Se puede repetir
     /// [por defecto: las fechas, NIF, importes y otros datos habituales que se encuentren]
@@ -25,10 +26,10 @@ pub struct Crear {
 
 #[derive(Args)]
 pub struct Extraer {
-    /// Archivos PDF o carpetas
+    /// PDF, imágenes, PostScript o carpetas
     #[arg(required = true)]
     pdf: Vec<PathBuf>,
-    /// Plantilla. Con varias, se usa en cada PDF la que más se parece;
+    /// Plantilla. Con varias, se usa en cada documento la que más se parece;
     /// si no se parece ninguna, detecta los campos del formulario
     /// [por defecto: detecta los campos de los formularios]
     #[arg(short = 't', long = "plantilla")]
@@ -36,7 +37,7 @@ pub struct Extraer {
     /// Archivo .xlsx, .csv o .json con los datos
     #[arg(short, long)]
     salida: PathBuf,
-    /// Cada PDF contiene varios documentos iguales seguidos
+    /// Cada archivo contiene varios documentos iguales seguidos
     #[arg(long)]
     varios: bool,
     #[arg(long)]
@@ -122,7 +123,7 @@ pub fn extraer(runtime: PathBuf, e: Extraer) -> Resultado {
     if !["xlsx", "csv", "json"].contains(&extension.as_str()) {
         return Err("la salida tiene que ser .xlsx, .csv o .json".into());
     }
-    let archivos = buscar_pdf(&e.pdf)?;
+    let archivos = buscar_documentos(&e.pdf)?;
     let nucleo = nucleo(runtime)?;
     let opciones = Opciones { contrasena: e.contrasena, ..Default::default() };
     let mut registros = Vec::new();
@@ -159,20 +160,20 @@ fn mostrar(r: &ce_campos::Registro) {
     }
 }
 
-/// Los PDF indicados y los de las carpetas, sin entrar en sus subcarpetas.
-fn buscar_pdf(rutas: &[PathBuf]) -> Resultado<Vec<PathBuf>> {
+/// Los documentos indicados y los de las carpetas, sin entrar en sus subcarpetas.
+fn buscar_documentos(rutas: &[PathBuf]) -> Resultado<Vec<PathBuf>> {
     let mut salida = Vec::new();
     for ruta in rutas {
         if ruta.is_dir() {
             let mut dentro: Vec<PathBuf> = std::fs::read_dir(ruta)?.filter_map(|e| Some(e.ok()?.path())).collect();
-            dentro.retain(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")));
+            dentro.retain(|p| p.is_file() && admitido(p));
             dentro.sort();
             salida.extend(dentro);
         } else {
             salida.push(ruta.clone());
         }
     }
-    if salida.is_empty() { Err("no hay ningún PDF".into()) } else { Ok(salida) }
+    if salida.is_empty() { Err("no hay ningún PDF, imagen ni PostScript".into()) } else { Ok(salida) }
 }
 
 #[cfg(test)]

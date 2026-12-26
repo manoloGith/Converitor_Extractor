@@ -1,8 +1,8 @@
 # Índice del proyecto
 
-Un programa para Windows, en local, que lea cualquier PDF en español, entienda
-su estructura y lo pase a PDF con texto, Word o Excel sin tener Office. También
-extraerá los datos que se le pidan, como el total de una factura.
+Un programa para Windows, en local, que lea cualquier PDF, imagen o PostScript en
+español, entienda su estructura y lo pase a PDF con texto, Word o Excel sin tener
+Office. También extraerá los datos que se le pidan, como el total de una factura.
 
 Se hace por pasos. Cada uno deja librerías que se pueden usar en otros proyectos
 y no hace falta terminar todos para empezar a usarlo.
@@ -19,8 +19,10 @@ y no hace falta terminar todos para empezar a usarlo.
 De un PDF saca un documento con todos sus elementos. Es la base de lo demás: los
 pasos siguientes solo leen ese documento.
 
-1. **Leer el PDF** (`ce-pdf`). Si trae texto digital correcto se aprovecha, con
-   su tipo de letra. Si no lo trae, o sale ilegible, se lee la imagen.
+1. **Leer el documento** (`ce-pdf`). Las imágenes y el PostScript se pasan antes a
+   PDF en memoria (`ce-entrada`), y desde ahí todo funciona igual: ver, corregir,
+   sacar campos y exportar. Si trae texto digital correcto se aprovecha, con su tipo
+   de letra. Si no lo trae, o sale ilegible, se lee la imagen.
 2. **Preparar la página** (`ce-estructura`). Corrige giros de 90° y 180° y
    endereza las torcidas.
 3. **Leer el texto** (`ce-ocr`). Modelos PP-OCRv6 pequeños, solo con la CPU.
@@ -33,8 +35,17 @@ pasos siguientes solo leen ese documento.
    dudosas y aprende de cada corrección.
 6. **Guardar** (`ce-modelo`). Un formato JSON propio, con versión.
 
+El PostScript lo interpreta `stet`, escrito en Rust y con licencia MIT. Se descartó
+Ghostscript porque su licencia, AGPL, condicionaría cómo se reparte el programa. Un
+PostScript es un programa, así que se ejecuta sin acceso a los archivos del equipo y
+con un tope de memoria y de 90 segundos.
+
 Límites conocidos:
 
+- No abre fotos HEIC ni AVIF, ni TIFF con el JPEG antiguo (el de antes de 1995).
+- Un PostScript con errores no se abre a medias: se rechaza y se dice el motivo.
+- En una captura de pantalla muy larga, de más de unos 4000 píxeles, la letra se
+  reduce y se lee peor.
 - La escritura a mano no se lee bien. Los modelos son para texto impreso.
 - Las fórmulas se localizan, pero no se convierten a notación matemática.
 - Las tablas muy apretadas todavía pueden juntar columnas o renglones, sobre

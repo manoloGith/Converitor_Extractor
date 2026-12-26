@@ -131,7 +131,7 @@ component Exportar inherits Marco {
     if Programa.clase-exportar == 0 : modo-pdf := VerticalLayout {
         spacing: 6px;
         ComboBox {
-            model: ["El PDF original, con el texto añadido", "PDF/A, para archivar"];
+            model: ["El documento original, con el texto añadido", "PDF/A, para archivar"];
             current-index <=> root.modo;
         }
         Parrafo { font-size: 11px; text: "La página se ve igual y se puede buscar y copiar su texto."; }
@@ -203,7 +203,7 @@ component Lote inherits Marco {
         }
     }
     if campos.checked : CheckBox {
-        text: "Cada PDF trae varios documentos iguales seguidos";
+        text: "Cada archivo trae varios documentos iguales seguidos";
         enabled: !Programa.lote-en-marcha;
         checked <=> root.varios;
     }
@@ -274,7 +274,7 @@ component AjustesVista inherits Marco {
             hilos := SpinBox { minimum: 1; maximum: 16; value: Programa.ajustes.hilos; }
         }
     }
-    forzar := CheckBox { text: "Leer siempre la imagen, aunque el PDF ya tenga texto"; checked: Programa.ajustes.forzar-ocr; }
+    forzar := CheckBox { text: "Leer siempre la imagen, aunque el documento ya tenga texto"; checked: Programa.ajustes.forzar-ocr; }
     corregir := CheckBox { text: "Corregir con la IA y aprender de mis cambios"; checked: Programa.ajustes.corregir; }
     resaltar := CheckBox { text: "Resaltar las palabras dudosas al exportar"; checked: Programa.ajustes.resaltar; }
     Rectangle { height: 1px; background: Palette.border; }
@@ -345,7 +345,7 @@ component Confirmar inherits Marco {
 component Acerca inherits Marco {
     titulo: "Converitor " + Programa.version;
     ancho: 480px;
-    Parrafo { text: "Reconoce el texto y la estructura de tus PDF y los pasa a PDF con texto, Word y Excel. Trabaja solo en este equipo: no envía nada a internet."; }
+    Parrafo { text: "Reconoce el texto y la estructura de tus PDF, imágenes y PostScript, y los pasa a PDF con texto, Word y Excel. Trabaja solo en este equipo: no envía nada a internet."; }
     Parrafo { text: "Código abierto con licencia MIT\nhttps://github.com/manoloGith/Converitor_Extractor"; }
     Parrafo { font-size: 11px; text: "Usa Pdfium, ONNX Runtime, los modelos de PaddleOCR y el vocabulario de wordfreq. Sus licencias están en el archivo LICENCIAS.txt que acompaña al programa."; }
     Rectangle { height: 100px; AboutSlint { } }
