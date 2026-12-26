@@ -114,6 +114,7 @@ def main():
     for origen, nombre in ((RAIZ / "herramientas/LEEME.txt", "LEEME.txt"), (RAIZ / "LICENSE", "LICENCIA.txt")):
         (carpeta / nombre).write_text(origen.read_text("utf-8"), encoding="utf-8-sig", newline="\r\n")
     shutil.copytree(RAIZ / "pruebas/pdf", carpeta / "ejemplos")
+    shutil.copytree(RAIZ / "pruebas/entradas", carpeta / "ejemplos", dirs_exist_ok=True)
     escribir_licencias(carpeta / "LICENCIAS.txt", a.runtime, a.destino)
     total = sum(f.stat().st_size for f in carpeta.rglob("*") if f.is_file())
     print(f"{carpeta}: {total / 1e6:.0f} MB")

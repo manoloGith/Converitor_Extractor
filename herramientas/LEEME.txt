@@ -1,9 +1,10 @@
 CONVERITOR
 ==========
 
-Lee PDF en español, digitales o escaneados, reconoce su texto y su estructura,
-y los pasa a PDF con texto, Word y Excel. También extrae datos marcados con
-recuadros. No necesita Office ni internet, y no hay que instalar nada.
+Lee PDF, imágenes (JPG, PNG, TIFF, BMP, GIF y WebP) y PostScript (PS y EPS) en
+español, digitales o escaneados, reconoce su texto y su estructura, y los pasa a
+PDF con texto, Word y Excel. También extrae datos marcados con recuadros. No
+necesita Office ni internet, y no hay que instalar nada.
 
 CÓMO EMPEZAR
 

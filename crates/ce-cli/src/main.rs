@@ -14,7 +14,7 @@ use std::process::ExitCode;
 type Resultado<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Parser)]
-#[command(name = "converitor", version, about = "Lee un PDF en español, digital o escaneado, y reconoce su texto y su estructura")]
+#[command(name = "converitor", version, about = "Lee un PDF, una imagen o un PostScript en español, digital o escaneado, y reconoce su texto y su estructura")]
 struct Cli {
     /// Carpeta con las bibliotecas y los modelos [por defecto: «runtime», junto al programa o en la carpeta actual]
     #[arg(long, global = true)]
@@ -31,10 +31,17 @@ enum Orden {
         #[arg(long, value_enum, default_value_t = preparar::Sistema::actual())]
         sistema: preparar::Sistema,
     },
-    /// Analiza un PDF y guarda el texto, la estructura (JSON) y las imágenes
+    /// Analiza un PDF, una imagen o un PostScript y guarda el texto, la estructura (JSON) y las imágenes
     Analizar(Analizar),
     /// Exporta a Word, Excel o PDF un documento ya analizado, también si has corregido su JSON
     Exportar(exportar::Exportar),
+    /// Escribe cada página en Word de todas las formas posibles, para entrenar el modelo que elige
+    #[command(hide = true)]
+    Variantes {
+        json: PathBuf,
+        pdf: PathBuf,
+        salida: PathBuf,
+    },
     /// Aprende de un JSON corregido comparándolo con el original
     Aprender {
         original: PathBuf,
@@ -42,16 +49,17 @@ enum Orden {
         #[arg(long)]
         perfil: Option<PathBuf>,
     },
-    /// Crea una plantilla con las zonas de un PDF de muestra de las que se sacarán datos
+    /// Crea una plantilla con las zonas de un documento de muestra de las que se sacarán datos
     Plantilla(campos::Crear),
-    /// Saca los datos de uno o varios PDF iguales a la muestra de una plantilla
+    /// Saca los datos de uno o varios documentos iguales a la muestra de una plantilla
     Extraer(campos::Extraer),
 }
 
 #[derive(Args)]
 struct Analizar {
+    /// PDF, imagen (JPG, PNG, TIFF, BMP, GIF, WebP) o PostScript (PS, EPS)
     pdf: PathBuf,
-    /// Carpeta de salida [por defecto: el nombre del PDF, en la carpeta actual]
+    /// Carpeta de salida [por defecto: el nombre del documento, en la carpeta actual]
     #[arg(short, long)]
     salida: Option<PathBuf>,
     /// Páginas, por ejemplo 1,3,5-8 [por defecto: todas]
@@ -62,7 +70,7 @@ struct Analizar {
     /// Hilos de CPU [por defecto: la mitad, hasta 4]
     #[arg(long)]
     hilos: Option<usize>,
-    /// Lee la imagen aunque el PDF ya tenga texto
+    /// Lee la imagen aunque el documento ya tenga texto
     #[arg(long)]
     forzar_ocr: bool,
     #[arg(long)]
@@ -125,6 +133,7 @@ fn main() -> ExitCode {
         Orden::Preparar { sistema } => preparar::preparar(&runtime, sistema),
         Orden::Analizar(a) => analizar(runtime, a),
         Orden::Exportar(e) => exportar::exportar(&runtime, e),
+        Orden::Variantes { json, pdf, salida } => exportar::variantes(&runtime, &json, &pdf, &salida),
         Orden::Aprender { original, corregido, perfil } => aprender(&original, &corregido, perfil),
         Orden::Plantilla(c) => campos::crear(runtime, c),
         Orden::Extraer(e) => campos::extraer(runtime, e),
@@ -152,7 +161,7 @@ fn analizar(runtime: PathBuf, a: Analizar) -> Resultado {
         (false, Some(p)) => Some(p),
         (false, None) => Some(perfil_por_defecto()?),
     };
-    let nombre = a.pdf.file_stem().ok_or("el PDF no tiene nombre")?;
+    let nombre = a.pdf.file_stem().ok_or("el documento no tiene nombre")?;
     let salida = a.salida.unwrap_or_else(|| nombre.into());
     let opciones = Opciones {
         paginas: a.paginas.map(|p| p.0).unwrap_or_default(),

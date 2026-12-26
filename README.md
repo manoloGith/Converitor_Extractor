@@ -1,7 +1,7 @@
 # Converitor Extractor
 
-Lee PDF en español, digitales o escaneados, y reconoce su texto y su
-estructura: títulos, párrafos, listas, tablas, imágenes, sellos, encabezados,
+Lee PDF, imágenes y PostScript en español, digitales o escaneados, y reconoce su
+texto y su estructura: títulos, párrafos, listas, tablas, imágenes, sellos, encabezados,
 pies y notas. Funciona en local, en Windows (y Linux), sin Office y sin enviar
 nada a internet.
 
@@ -14,7 +14,8 @@ se pueden usar en otros programas. El diseño y sus límites están en
 Es portable: se extrae la carpeta donde se quiera y se abre `Converitor.exe`. No
 hay que instalar nada. Hace falta Windows 10 u 11 de 64 bits.
 
-1. **Abre un PDF** o arrástralo a la ventana y pulsa «Reconocer».
+1. **Abre un documento** o arrástralo a la ventana y pulsa «Reconocer». Puede ser
+   un PDF, una imagen (JPG, PNG, TIFF, BMP, GIF o WebP) o un PostScript (PS o EPS).
 2. **Corrige.** Al pulsar un bloque se puede escribir su texto o cambiar su tipo.
    Los recuadros se mueven y se estiran con el ratón, y con «Dibujar zona» se lee
    una zona nueva. «Repasar» enseña una a una las palabras dudosas con su imagen.
@@ -62,6 +63,10 @@ converitor analizar documento.pdf
 | `texto.txt` | El texto en orden de lectura, con las tablas separadas por tabuladores |
 | `documento.json` | Todo lo reconocido: bloques, tablas, palabras, posiciones y confianza |
 | `pagina-0001-imagen-1.png` | Las imágenes y los sellos recortados |
+
+En lugar de un PDF puede ser una imagen o un PostScript, en esta orden y en todas
+las demás. Un TIFF puede tener varias páginas. De un GIF animado se lee la primera
+imagen. Las fotos HEIC del iPhone hay que guardarlas antes como JPG.
 
 Opciones útiles (`converitor analizar --help` las muestra todas):
 
@@ -130,7 +135,7 @@ por ejemplo después de corregirlo.
 | `word` | Word lo más parecido posible al original |
 | `word-continuo` | Word con el texto seguido, para reescribirlo |
 | `excel` | Una hoja por tabla, con números y fechas para calcular |
-| `pdf` | El mismo PDF con el texto reconocido, para buscar y copiar |
+| `pdf` | El mismo PDF, o la imagen o el PostScript pasados a PDF, con el texto reconocido, para buscar y copiar |
 | `pdfa` | PDF/A-2u, para archivar |
 
 Con `--resaltar-dudas`, Word y Excel marcan en amarillo lo que el OCR leyó con
@@ -177,7 +182,8 @@ for bloque in doc.paginas.iter().flat_map(|p| &p.bloques) {
 | Librería | Qué hace |
 | --- | --- |
 | `ce-modelo` | El documento reconocido y su formato JSON. No depende de nada más |
-| `ce-pdf` | Abre el PDF, dibuja sus páginas y saca el texto digital |
+| `ce-entrada` | Pasa imágenes y PostScript a PDF, en memoria. No depende de nada del proyecto |
+| `ce-pdf` | Abre el documento, dibuja sus páginas y saca el texto digital |
 | `ce-ocr` | Lee el texto de una imagen. Se puede cambiar el motor (`MotorOcr`) |
 | `ce-estructura` | Endereza la página y reconoce bloques, tablas, columnas y orden de lectura. Se puede cambiar el detector (`DetectorZonas`) |
 | `ce-aprendizaje` | Corrige y aprende |
@@ -199,7 +205,7 @@ cargo test --release -p ce-nucleo -p ce-campos --test pdf_de_prueba -- --ignored
 cargo test --release -p ce-exportar --test exportacion -- --ignored
 ```
 
-La segunda orden pasa los PDF de `pruebas/pdf` por el núcleo completo y necesita
+La segunda orden pasa los documentos de `pruebas/pdf` y `pruebas/entradas` por el núcleo completo y necesita
 haber ejecutado antes `converitor preparar`. Los documentos son inventados. La
 lista de 1000 PDF reales y el programa para descargarlos están en
 [`corpus`](corpus/README.md).
@@ -213,6 +219,7 @@ lista de 1000 PDF reales y el programa para descargarlos están en
 | Componente | Licencia |
 | --- | --- |
 | [Pdfium](https://pdfium.googlesource.com/pdfium/) | BSD de 3 cláusulas y Apache 2.0 |
+| [stet](https://github.com/AndyCappDev/stet), que interpreta PostScript | MIT o Apache 2.0; sus letras, OFL 1.1 |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) | MIT |
 | Modelos de [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), convertidos por [oar-ocr](https://github.com/GreatV/oar-ocr) | Apache 2.0 |
 | Vocabulario de [wordfreq](https://github.com/rspeer/wordfreq) | [CC BY-SA 4.0](crates/ce-aprendizaje/datos/LICENCIA.md) |

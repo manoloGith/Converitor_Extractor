@@ -1,8 +1,8 @@
 # Índice del proyecto
 
-Un programa para Windows, en local, que lea cualquier PDF en español, entienda
-su estructura y lo pase a PDF con texto, Word o Excel sin tener Office. También
-extraerá los datos que se le pidan, como el total de una factura.
+Un programa para Windows, en local, que lea cualquier PDF, imagen o PostScript en
+español, entienda su estructura y lo pase a PDF con texto, Word o Excel sin tener
+Office. También extraerá los datos que se le pidan, como el total de una factura.
 
 Se hace por pasos. Cada uno deja librerías que se pueden usar en otros proyectos
 y no hace falta terminar todos para empezar a usarlo.
@@ -19,8 +19,10 @@ y no hace falta terminar todos para empezar a usarlo.
 De un PDF saca un documento con todos sus elementos. Es la base de lo demás: los
 pasos siguientes solo leen ese documento.
 
-1. **Leer el PDF** (`ce-pdf`). Si trae texto digital correcto se aprovecha, con
-   su tipo de letra. Si no lo trae, o sale ilegible, se lee la imagen.
+1. **Leer el documento** (`ce-pdf`). Las imágenes y el PostScript se pasan antes a
+   PDF en memoria (`ce-entrada`), y desde ahí todo funciona igual: ver, corregir,
+   sacar campos y exportar. Si trae texto digital correcto se aprovecha, con su tipo
+   de letra. Si no lo trae, o sale ilegible, se lee la imagen.
 2. **Preparar la página** (`ce-estructura`). Corrige giros de 90° y 180° y
    endereza las torcidas.
 3. **Leer el texto** (`ce-ocr`). Modelos PP-OCRv6 pequeños, solo con la CPU.
@@ -32,8 +34,17 @@ pasos siguientes solo leen ese documento.
    dudosas y aprende de cada corrección.
 6. **Guardar** (`ce-modelo`). Un formato JSON propio, con versión.
 
+El PostScript lo interpreta `stet`, escrito en Rust y con licencia MIT. Se descartó
+Ghostscript porque su licencia, AGPL, condicionaría cómo se reparte el programa. Un
+PostScript es un programa, así que se ejecuta sin acceso a los archivos del equipo y
+con un tope de memoria y de 90 segundos.
+
 Límites conocidos:
 
+- No abre fotos HEIC ni AVIF, ni TIFF con el JPEG antiguo (el de antes de 1995).
+- Un PostScript con errores no se abre a medias: se rechaza y se dice el motivo.
+- En una captura de pantalla muy larga, de más de unos 4000 píxeles, la letra se
+  reduce y se lee peor.
 - La escritura a mano no se lee bien. Los modelos son para texto impreso.
 - Las fórmulas se localizan, pero no se convierten a notación matemática.
 - Las tablas sin bordes muy apretadas pueden juntar columnas.
@@ -57,9 +68,9 @@ Todo está en `ce-exportar`. Los archivos se escriben directamente, sin Office.
   texto.
 - **Word parecido** (`.docx`): párrafos, títulos, listas, tablas y columnas de
   verdad, cada uno donde estaba, con su tamaño de letra, negrita, cursiva, color
-  y líneas. Los sellos, firmas y dibujos van como imagen. Solo usa cuadros de
-  texto cuando no hay otra forma de respetar el sitio: carteles, bloques
-  superpuestos y páginas llenas hasta el borde.
+  y líneas. Los sellos, firmas y dibujos van como imagen. El texto va en párrafos
+  seguidos, y solo usa cuadros de texto donde de verdad hacen falta, como en un
+  cartel. Eso lo decide una IA pequeña, explicada más abajo.
 - **Word continuo**: el texto seguido, sin las páginas del original, para
   reescribirlo.
 - **Excel** (`.xlsx`): una hoja por tabla, con números y fechas como tales. Los
@@ -68,18 +79,50 @@ Todo está en `ce-exportar`. Los archivos se escriben directamente, sin Office.
 Medido con LibreOffice, porque no hay Word en el equipo de pruebas, y con las
 primeras páginas de cada documento (de una a tres):
 
-| Documentos | Mismas páginas que el original | Palabras a menos de unos 2 mm de su sitio |
-| --- | --- | --- |
-| 12 propios | 12 | 95 % |
-| 148 reales, usados para ajustar | 147 | 72 % |
-| 62 reales, no usados para ajustar | 61 | 76 % |
+| Documentos | Mismas páginas que el original | Palabras a menos de unos 2 mm de su sitio | Texto en cuadros |
+| --- | --- | --- | --- |
+| 12 propios | 12 | 92 % | 0 % |
+| 180 reales, sin usarlos al entrenar | 175 | 72 % | 6 % |
+| Los mismos 180, antes de esta IA | 178 | 74 % | 32 % |
 
-El PDF con texto se ve igual que el original en los 222. Los Word cumplen el
-esquema oficial del formato y los PDF/A (52 comprobados), la norma según
-veraPDF.
+En esos 180, los saltos de línea escritos dentro de los párrafos bajan de 773 a
+152. A cambio, 5 documentos ocupan una página de más; antes eran 2.
 
-No lleva un modelo de IA propio: el de estructura del núcleo ya sitúa bien los
-objetos, y lo que fallaba era cómo se escribían en Word.
+El PDF con texto se ve igual que el original en los 222 documentos comprobados.
+Los Word cumplen el esquema oficial del formato y los PDF/A (52 comprobados), la
+norma según veraPDF.
+
+### La IA que decide la estructura del Word
+
+Al exportar, cada página se escribe de prueba de varias formas: todo seguido, con
+algunos bloques en cuadros de texto o con los huecos más apretados. Cada prueba se
+compara con la página original, y el modelo calcula cuánto se parecerá al abrirla.
+Gana la que más se parece, pero usar cuadros resta puntos.
+
+- Son 150 árboles de decisión, 66 KB dentro del programa. No se nota en el tiempo
+  ni en la memoria: 60 documentos tardan lo mismo que antes.
+- Se entrenó con el corpus de 1000 PDF: la primera página y una del medio de cada
+  uno, 1709 páginas escritas de 12.639 formas, abiertas con LibreOffice y
+  comparadas con el original.
+- Solo ve medidas de la página, como el número de bloques o la altura a la que
+  acaba. El modelo no contiene texto de los documentos.
+- El modelo incluido usa los 1000. Las cifras de la tabla siguiente son de
+  documentos que no había visto: se entrena cinco veces, apartando cada vez una
+  quinta parte.
+
+| Forma de montar la página | Parecido (de 0 a 1) | Páginas descolocadas | Texto en cuadros |
+| --- | --- | --- | --- |
+| Todo seguido | 0,67 | 75 | 0 % |
+| La que elige el modelo | 0,69 | 40 | 3 % |
+| Todo en cuadros | 0,73 | 12 | 100 % |
+
+No aprende sola mientras se usa el programa: para eso habría que decirle cómo
+debía quedar cada página. Se puede volver a entrenar con otros PDF:
+
+```
+python herramientas/entrenar/medir.py lista.txt medidas
+python herramientas/entrenar/entrenar.py medidas --guardar crates/ce-exportar/src/word/modelo.txt
+```
 
 Límites conocidos:
 
@@ -88,6 +131,9 @@ Límites conocidos:
 - Una tabla escaneada muy apretada puede salir con filas o columnas de más, y
   alguna negrita puede sobrar.
 - La letra manuscrita y el texto vertical van como imagen.
+- Portadas, carteles y formularios muy apretados pueden descolocarse o pasar a
+  otra página.
+- Está medido con LibreOffice; Word puede partir algún renglón de otra forma.
 - Una página de más de 56 cm se reduce, porque Word no las admite mayores.
 
 ## 3. Extraer campos
@@ -169,4 +215,5 @@ Límites conocidos:
   digital, bien escaneada y mal escaneada. Se pasan en cada cambio, en Windows y
   en Linux.
 - `corpus`: 1000 PDF reales en español. La quinta parte está reservada para
-  medir y nunca se usa para entrenar ni ajustar.
+  medir y no se usa para entrenar ni ajustar, salvo en el modelo que decide la
+  estructura del Word, que se mide como se explica en su apartado.

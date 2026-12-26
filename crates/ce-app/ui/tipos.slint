@@ -93,9 +93,9 @@ export struct PedidoLote {
     word: bool,
     excel: bool,
     campos: bool,
-    /// 0 para usar en cada PDF la plantilla que más se parezca.
+    /// 0 para usar en cada documento la plantilla que más se parezca.
     plantilla: int,
-    /// Cada PDF trae varios documentos iguales seguidos.
+    /// Cada archivo trae varios documentos iguales seguidos.
     varios: bool,
 }
 
@@ -107,7 +107,7 @@ export global Programa {
     in property <bool> abierto;
     in property <bool> ocupado;
     in property <float> avance: -1;
-    in property <string> estado: "Abre un PDF para empezar.";
+    in property <string> estado: "Abre un documento para empezar.";
     in property <bool> es-error;
     in property <[Miniatura]> paginas;
     in property <int> pagina;

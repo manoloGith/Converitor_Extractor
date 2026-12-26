@@ -15,7 +15,7 @@ use ce_aprendizaje::Perfil;
 use ce_campos::Campo;
 use ce_edicion::{CambioTabla, Editor, Sitio};
 use ce_modelo::{Documento, Enderezado, Pagina, Rect, TipoBloque, VERSION_FORMATO};
-use ce_nucleo::pdf::ErrorPdf;
+use ce_nucleo::pdf::{ErrorPdf, entrada};
 use ce_nucleo::rutas;
 use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
@@ -69,7 +69,7 @@ pub struct App {
     pub apertura: u64,
     pub origen: Origen,
     proyecto: Option<PathBuf>,
-    /// Trabajo de un proyecto que espera a que se abra su PDF.
+    /// Trabajo de un proyecto que espera a que se abra su documento.
     por_cargar: Option<(Editor, Vec<Campo>)>,
     pub sin_guardar: bool,
     abierto: bool,
@@ -264,7 +264,7 @@ fn conectar(ventana: &Ventana) {
 }
 
 fn admitido(r: &Path) -> bool {
-    r.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf") || e.eq_ignore_ascii_case(EXTENSION))
+    entrada::admitido(r) || r.extension().is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION))
 }
 
 /// Diálogo de archivos del sistema. No bloquea la ventana mientras está abierto.
@@ -300,7 +300,15 @@ pub enum Elegir {
 
 fn elegir_archivo() {
     dialogo(
-        |_, d| d.set_title("Abrir").add_filter("PDF y proyectos", &["pdf", EXTENSION]),
+        |_, d| {
+            let todas: Vec<&str> = entrada::extensiones().chain([EXTENSION]).collect();
+            d.set_title("Abrir")
+                .add_filter("Documentos y proyectos", &todas)
+                .add_filter("PDF", &["pdf"])
+                .add_filter("Imágenes", entrada::EXTENSIONES_IMAGEN)
+                .add_filter("PostScript", entrada::EXTENSIONES_POSTSCRIPT)
+                .add_filter("Proyectos", &[EXTENSION])
+        },
         Elegir::Abrir,
         abrir_ruta,
     );
@@ -1207,11 +1215,11 @@ fn cargar_proyecto(ruta: &Path) -> Result<(PathBuf, Editor, Vec<Campo>), String>
     if p.version != 1 || p.editor.documento().version_formato != VERSION_FORMATO {
         return Err("El proyecto es de otra versión del programa.".into());
     }
-    // Si se han movido los dos archivos juntos, el PDF está al lado del proyecto.
+    // Si se han movido los dos archivos juntos, el documento está al lado del proyecto.
     let nombre = p.editor.documento().archivo.clone();
     let al_lado = ruta.with_file_name(nombre);
     let pdf = if p.pdf.is_file() { p.pdf } else { al_lado };
-    if pdf.is_file() { Ok((pdf, p.editor, p.campos)) } else { Err(format!("No se encuentra el PDF del proyecto. Ponlo en {}", pdf.display())) }
+    if pdf.is_file() { Ok((pdf, p.editor, p.campos)) } else { Err(format!("No se encuentra el documento del proyecto. Ponlo en {}", pdf.display())) }
 }
 
 /// Explica por qué no se ha podido escribir un archivo.
@@ -1260,7 +1268,7 @@ mod pruebas {
     fn extensiones() {
         assert_eq!(con_extension("a.b".into(), "docx"), PathBuf::from("a.b.docx"));
         assert_eq!(con_extension("a.DOCX".into(), "docx"), PathBuf::from("a.DOCX"));
-        assert!(admitido(Path::new("x.PDF")) && !admitido(Path::new("x.png")) && !admitido(Path::new("pdf")));
+        assert!(admitido(Path::new("x.PDF")) && admitido(Path::new("x.png")) && admitido(Path::new("x.Eps")) && !admitido(Path::new("x.docx")) && !admitido(Path::new("pdf")));
     }
 
     #[test]

@@ -37,7 +37,7 @@ impl Formato {
 pub struct Exportar {
     /// El `documento.json` que creó `analizar`
     json: PathBuf,
-    /// El PDF del que salió
+    /// El PDF, la imagen o el PostScript del que salió
     pdf: PathBuf,
     /// Formatos, separados por comas
     #[arg(short, long, value_enum, value_delimiter = ',', default_value = "word")]
@@ -58,8 +58,15 @@ pub fn exportar(runtime: &Path, e: Exportar) -> Resultado {
     if !carpeta.as_os_str().is_empty() {
         std::fs::create_dir_all(&carpeta)?;
     }
-    let base = carpeta.join(e.pdf.file_stem().ok_or("el PDF no tiene nombre")?);
+    let base = carpeta.join(e.pdf.file_stem().ok_or("el documento no tiene nombre")?);
     escribir(runtime, &doc, &e.pdf, e.contrasena, &e.formato, &base, e.resaltar_dudas)
+}
+
+pub fn variantes(runtime: &Path, json: &Path, original: &Path, salida: &Path) -> Resultado {
+    std::fs::create_dir_all(salida)?;
+    let lector = LectorPdf::nuevo(runtime)?;
+    let imagenes = ImagenesPdf::abrir(&lector, original, None)?;
+    Ok(word::variantes(&Documento::cargar(json)?, salida, &imagenes)?)
 }
 
 /// Crea un archivo por formato: `base` más la terminación de cada uno.

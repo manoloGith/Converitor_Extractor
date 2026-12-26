@@ -136,6 +136,14 @@ fn word_con_y_sin_maqueta() {
 }
 
 #[test]
+fn los_parrafos_van_seguidos() {
+    let destino = carpeta("seguidos").join("a.docx");
+    word::exportar(&documento(), &destino, &Default::default(), &SinImagenes).unwrap();
+    let xml = parte(&destino, "word/document.xml");
+    assert!(!xml.contains("<w:txbxContent>") && !xml.contains("<w:br/>") && !xml.contains("<w:drawing>"));
+}
+
+#[test]
 fn una_pagina_enorme_se_reduce_para_word() {
     let mut doc = documento();
     doc.paginas[0].escalar(4.0);
@@ -165,6 +173,17 @@ fn pdf_con_el_texto_encima_del_original() {
     pdf::exportar(&documento(), &original, &destino, &Default::default(), &SinImagenes).unwrap();
     let texto = texto_pdf(&destino);
     assert!(texto.contains("señal") && texto.contains("1.054,76"), "{texto}");
+}
+
+#[test]
+fn pdf_con_texto_desde_una_imagen_y_un_postscript() {
+    for (archivo, paginas) in [("factura_foto.jpg", 1), ("contrato_varias_paginas.tif", 2), ("contrato.ps", 2)] {
+        let original = raiz().join("pruebas/entradas").join(archivo);
+        let destino = carpeta("entradas").join(format!("{archivo}.pdf"));
+        pdf::exportar(&documento(), &original, &destino, &Default::default(), &SinImagenes).unwrap();
+        assert_eq!(lopdf::Document::load(&destino).unwrap().get_pages().len(), paginas);
+        assert!(texto_pdf(&destino).contains("señal"), "{archivo}");
+    }
 }
 
 /// Cada documento, del PDF a todos los formatos.
