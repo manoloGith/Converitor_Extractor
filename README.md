@@ -20,8 +20,9 @@ hay que instalar nada. Hace falta Windows 10 u 11 de 64 bits.
    una zona nueva. «Repasar» enseña una a una las palabras dudosas con su imagen.
    Las correcciones enseñan a la IA.
 3. **Exporta** a PDF con texto, PDF/A, Word o Excel.
-4. **Saca datos.** En «Campos», dibuja un recuadro sobre cada dato y guárdalos
-   como plantilla. En los documentos iguales se colocan solos.
+4. **Saca datos.** Si el documento es un formulario, sus campos aparecen solos en
+   «Campos». Quita los que sobren y dibuja un recuadro sobre los que falten. Todo
+   se guarda junto como plantilla, y en los documentos iguales se coloca solo.
 5. **Convierte carpetas enteras** con «Carpeta», también sacando sus datos a un
    solo Excel.
 
@@ -72,6 +73,14 @@ Opciones útiles (`converitor analizar --help` las muestra todas):
 
 ## Sacar datos de los PDF
 
+De los formularios salen sin preparar nada, tanto si son rellenables como si son
+impresos o escaneados:
+
+```
+converitor extraer carpeta-de-solicitudes --salida datos.xlsx
+```
+
+Para otros documentos, o para elegir los datos, se usa una plantilla.
 Se marcan una vez las zonas que interesan en un PDF de muestra y se guardan como
 plantilla. Después se aplica a todos los que sean iguales:
 
@@ -81,14 +90,23 @@ converitor extraer carpeta-de-facturas --plantilla facturas.json --salida datos.
 ```
 
 Cada zona es `página:x,y,ancho,alto[:nombre[:tipo]]`, en puntos desde la esquina
-superior izquierda. En la aplicación se dibujan con el ratón. Sin `--zona`, busca los datos habituales: fechas, NIF, IBAN, totales, teléfonos,
-correos y número de factura.
+superior izquierda. En la aplicación se dibujan con el ratón. Sin `--zona`, busca
+los datos habituales: fechas, NIF, IBAN, totales, teléfonos, correos y número de
+factura.
+
+Con `--formulario`, la plantilla lleva los campos del formulario, y se le pueden
+añadir zonas con `--zona`. Si coinciden en el mismo sitio, manda la zona:
+
+```
+converitor plantilla solicitud.pdf --formulario --zona "1:60,520,480,30:Observaciones" --salida solicitudes.json
+```
 
 - Los tipos son `texto`, `numero`, `importe`, `fecha`, `nif`, `iban`, `telefono`,
-  `correo` y `tabla`.
+  `correo`, `tabla` y `casilla`, que vale «Sí» o «No».
 - La salida puede ser `.xlsx`, `.csv` o `.json`, con una fila por documento. Lo
   que haya que revisar va marcado y con el motivo.
-- Con varias plantillas, se usa en cada PDF la que más se parece.
+- Con varias plantillas, se usa en cada PDF la que más se parece. Si no se parece
+  ninguna, salen los campos del formulario.
 - `--varios` separa un PDF que contiene varios documentos iguales seguidos.
 
 La plantilla guarda palabras de la muestra para reconocer el impreso. Tenlo en
@@ -161,7 +179,7 @@ for bloque in doc.paginas.iter().flat_map(|p| &p.bloques) {
 | `ce-estructura` | Endereza la página y reconoce bloques, tablas, columnas y orden de lectura. Se puede cambiar el detector (`DetectorZonas`) |
 | `ce-aprendizaje` | Corrige y aprende |
 | `ce-nucleo` | Une todo lo anterior |
-| `ce-campos` | Saca datos de zonas marcadas, con plantillas, y los guarda en Excel, CSV o JSON. Solo depende de `ce-modelo` |
+| `ce-campos` | Detecta formularios y saca datos de zonas marcadas, con plantillas, y los guarda en Excel, CSV o JSON. Solo depende de `ce-modelo` |
 | `ce-exportar` | Escribe PDF con texto, PDF/A, Word y Excel |
 | `ce-edicion` | Corrige el documento: texto, tipos, orden y tablas, con deshacer |
 | `ce-app` | La aplicación de ventanas |

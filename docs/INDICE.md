@@ -92,10 +92,15 @@ Límites conocidos:
 
 ## 3. Extraer campos
 
-Lo hace `ce-campos`.
+Lo hace `ce-campos` con lo que encuentra el núcleo al analizar cada página: campos
+rellenables, casillas y huecos (`Pagina::controles`).
 
-1. **Marcar.** Se dibujan recuadros sobre un PDF de muestra. De cada uno se
-   propone el nombre, por la etiqueta de al lado, y el tipo de dato.
+1. **Marcar.** Los campos de un formulario se detectan solos y en cualquier
+   documento se pueden dibujar recuadros. De cada uno se propone el nombre, por la
+   etiqueta de al lado, y el tipo de dato. Una plantilla puede mezclar unos y otros.
+   - Rellenables: el valor se toma del propio PDF, sin leer la imagen.
+   - Impresos y escaneados: casillas marcadas o no, líneas y recuadros para
+     escribir, celdas con su nombre y textos como «Nombre: Ana».
 2. **Guardar la plantilla.** Un JSON con los recuadros y palabras impresas de la
    muestra, que sirven de referencia.
 3. **Recolocar.** En otro documento igual, los recuadros se ajustan aunque la
@@ -111,7 +116,11 @@ Límites conocidos:
 
 - El tipo NIF y la forma de los teléfonos son los de España. Para documentos de
   otros países se usa el tipo texto.
-- No interpreta casillas marcadas, firmas ni escritura a mano.
+- No interpreta firmas ni escritura a mano.
+- En los formularios impresos no detecta las casillas redondas, ni los huecos sin un
+  texto al lado o centrado debajo. Se cubren con un recuadro.
+- En las hojas de datos, como un informe de laboratorio, también propone campos,
+  porque tienen la misma forma que un formulario.
 - Los campos de texto no se pueden comprobar: si el OCR pierde una tilde en un
   escaneado malo, no avisa.
 
@@ -134,6 +143,8 @@ Lo hacen `ce-app`, la ventana, y `ce-edicion`, las correcciones.
   se vuelve a leer. En las tablas se dividen, unen y borran filas y columnas.
 - Repaso de las palabras dudosas junto a su imagen. La IA aprende al cerrar el
   documento o al abrir otro.
+- Al reconocer un formulario, sus campos aparecen solos. «Detectar formulario» los
+  añade a los recuadros dibujados sin cambiar estos.
 - Los recuadros de campos se guardan como plantilla y se colocan solos en los
   documentos que se parecen a la muestra.
 - Carpetas enteras, con sus subcarpetas. Nunca pisa un archivo que ya exista.

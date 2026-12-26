@@ -5,6 +5,7 @@
 //! CPU y da el mismo resultado siempre.
 
 pub mod imagen;
+mod controles;
 mod documento;
 mod lineas;
 mod montaje;
@@ -12,6 +13,7 @@ mod orden;
 mod tablas;
 mod zonas;
 
+pub use controles::completar_controles;
 pub use documento::{numerar, revisar_documento};
 pub use lineas::{agrupar_en_lineas, alineacion};
 pub use montaje::{EntradaPagina, PaginaMontada, bloque_en_zona, montar};

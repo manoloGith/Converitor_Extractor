@@ -237,7 +237,7 @@ component Lote inherits Marco {
             }
         }
     }
-    if campos.checked && Programa.plantillas-lote.length < 2 : Parrafo { text: "Aún no hay plantillas. Abre un documento de muestra, dibuja los recuadros en «Campos» y guárdalos como plantilla."; }
+    if campos.checked && root.plantilla < 2 : Parrafo { text: root.plantilla == 1 || Programa.plantillas-lote.length < 3 ? "Se sacan los datos de los formularios. Para otros documentos, guarda antes una plantilla en «Campos»." : "Se usa la plantilla que más se parece y, si ninguna se parece, los campos del formulario."; }
     if Programa.lote-en-marcha : ProgressIndicator { progress: Programa.avance; }
     Parrafo { text: Programa.resumen-lote; visible: self.text != ""; }
     HorizontalLayout {
@@ -249,7 +249,7 @@ component Lote inherits Marco {
         Button {
             text: "Convertir";
             primary: true;
-            enabled: !Programa.lote-en-marcha && !Programa.ocupado && Programa.filas-lote.length > 0 && (pdf.checked || word.checked || excel.checked || (campos.checked && Programa.plantillas-lote.length > 1));
+            enabled: !Programa.lote-en-marcha && !Programa.ocupado && Programa.filas-lote.length > 0 && (pdf.checked || word.checked || excel.checked || campos.checked);
             clicked => { Programa.empezar-lote({ pdf: pdf.checked, word: word.checked, excel: excel.checked, campos: campos.checked, plantilla: root.plantilla, varios: root.varios }); }
         }
     }

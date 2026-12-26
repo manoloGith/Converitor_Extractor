@@ -3,7 +3,7 @@
 //! Pdfium se carga desde un archivo (`pdfium.dll` en Windows), así que no hay
 //! que instalar nada ni tenerlo para compilar.
 
-use ce_modelo::{Estilo, Palabra, Rect};
+use ce_modelo::{Control, Estilo, Palabra, Rect, TipoControl};
 use image::RgbImage;
 use pdfium_render::prelude::*;
 use std::path::Path;
@@ -50,6 +50,8 @@ pub struct PaginaPdf {
     pub palabras: Vec<Palabra>,
     /// Zonas ocupadas por fotos o escaneados.
     pub imagenes: Vec<Rect>,
+    /// Campos rellenables. Lo escrito en ellos está también en `palabras`.
+    pub controles: Vec<Control>,
 }
 
 impl LectorPdf {
@@ -120,8 +122,10 @@ impl ArchivoPdf<'_> {
         for objeto in pagina.objects().iter() {
             zonas_de_imagen(&objeto, &a_pagina, &limites, &mut imagenes);
         }
-        let palabras = leer_palabras(&pagina, &a_pagina, &limites).map_err(lectura)?;
-        Ok(PaginaPdf { ancho, alto, imagen, escala, palabras, imagenes })
+        let mut palabras = leer_palabras(&pagina, &a_pagina, &limites).map_err(lectura)?;
+        let controles = leer_controles(&pagina, &a_pagina, &limites);
+        palabras.extend(controles.iter().filter(|c| c.tipo == TipoControl::Texto).flat_map(palabras_del_campo));
+        Ok(PaginaPdf { ancho, alto, imagen, escala, palabras, imagenes, controles })
     }
 }
 
@@ -179,6 +183,74 @@ fn zonas_de_imagen(objeto: &PdfPageObject, t: &Transformacion, limites: &Rect, s
         }
         _ => {}
     }
+}
+
+/// Campos rellenables de la página, sin botones ni firmas.
+fn leer_controles(pagina: &PdfPage, t: &Transformacion, limites: &Rect) -> Vec<Control> {
+    let mut salida = Vec::new();
+    for anotacion in pagina.annotations().iter() {
+        let (Some(campo), Ok(caja)) = (anotacion.as_form_field(), anotacion.bounds()) else { continue };
+        let caja = t.rect(&caja);
+        if anotacion.is_hidden() || caja.ancho < 2.0 || caja.alto < 2.0 || !limites.contiene(caja.centro()) {
+            continue;
+        }
+        // El estado de una casilla marcada puede llamarse «Yes», «Sí», «On» o «1»: solo «Off» es fijo.
+        let marcado = |segun_pdfium: bool| campo.appearance_stream().map_or(segun_pdfium, |a| a.trim_start_matches('/') != "Off");
+        let (tipo, valor, marcado) = match campo {
+            PdfFormField::Text(c) if !c.is_password() => (TipoControl::Texto, c.value(), false),
+            PdfFormField::ComboBox(c) => (TipoControl::Texto, c.value(), false),
+            PdfFormField::ListBox(c) => (TipoControl::Texto, c.value(), false),
+            PdfFormField::Checkbox(c) => (TipoControl::Casilla, None, marcado(c.is_checked().unwrap_or(false))),
+            PdfFormField::RadioButton(c) => (TipoControl::Opcion, None, marcado(c.is_checked().unwrap_or(false))),
+            _ => continue,
+        };
+        salida.push(Control {
+            tipo,
+            caja,
+            nombre: campo.name().unwrap_or_default(),
+            valor: valor.unwrap_or_default().replace("\r\n", "\n").replace('\r', "\n").trim().to_string(),
+            marcado,
+            confianza: 1.0,
+        });
+    }
+    salida
+}
+
+/// Lo escrito en un campo no forma parte del texto de la página: se coloca
+/// repartido por su recuadro, con posiciones aproximadas.
+fn palabras_del_campo(campo: &Control) -> Vec<Palabra> {
+    let renglones: Vec<&str> = campo.valor.lines().collect();
+    if renglones.is_empty() {
+        return Vec::new();
+    }
+    let c = campo.caja;
+    let alto = (c.alto / renglones.len() as f32).min(12.0);
+    let arriba = if renglones.len() == 1 { c.y + (c.alto - alto) / 2.0 } else { c.y };
+    let mut salida = Vec::new();
+    for (i, renglon) in renglones.iter().enumerate() {
+        let letra = (0.45 * alto).min((c.ancho - 2.0).max(1.0) / renglon.chars().count().max(1) as f32);
+        let mut x = c.x + 1.0;
+        for texto in renglon.split(' ') {
+            let ancho = letra * texto.chars().count() as f32;
+            if !texto.trim().is_empty() {
+                salida.push(Palabra {
+                    texto: texto.trim().into(),
+                    caja: Rect { x, y: arriba + alto * i as f32, ancho, alto },
+                    confianza: 1.0,
+                    estilo: Some(Estilo {
+                        fuente: "Helvetica".into(),
+                        tamano: (alto * 8.0).round() / 10.0,
+                        negrita: false,
+                        cursiva: false,
+                        color: "#000000".into(),
+                    }),
+                    texto_ocr: None,
+                });
+            }
+            x += ancho + letra;
+        }
+    }
+    salida
 }
 
 fn leer_palabras(pagina: &PdfPage, t: &Transformacion, limites: &Rect) -> Result<Vec<Palabra>, PdfiumError> {

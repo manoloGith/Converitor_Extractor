@@ -1,11 +1,11 @@
 //! Órdenes para sacar datos de los PDF con plantillas.
 
 use crate::Resultado;
-use ce_campos::{Campo, Estado, Plantilla, TipoCampo, buscar_habituales, elegir, guardar, leer, sugerir};
-use ce_modelo::{Documento, Linea, Pagina, Rect, TipoBloque};
-use ce_nucleo::{Config, Nucleo, Opciones, PaginaPreparada, rutas};
+use ce_campos::{Campo, Estado, Plantilla, TipoCampo, buscar_habituales, detectar_formulario, guardar, leer, sugerir};
+use ce_modelo::Rect;
+use ce_nucleo::{Config, Nucleo, Opciones, rutas};
 use clap::Args;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Args)]
 pub struct Crear {
@@ -15,6 +15,9 @@ pub struct Crear {
     /// [por defecto: las fechas, NIF, importes y otros datos habituales que se encuentren]
     #[arg(short, long = "zona", value_parser = leer_zona)]
     zonas: Vec<ZonaPedida>,
+    /// Añade los campos del formulario: rellenables, casillas, huecos y celdas
+    #[arg(short, long)]
+    formulario: bool,
     /// Plantilla que se crea
     #[arg(short, long)]
     salida: PathBuf,
@@ -25,8 +28,10 @@ pub struct Extraer {
     /// Archivos PDF o carpetas
     #[arg(required = true)]
     pdf: Vec<PathBuf>,
-    /// Plantilla. Con varias, se usa en cada PDF la que más se parece
-    #[arg(short = 't', long = "plantilla", required = true)]
+    /// Plantilla. Con varias, se usa en cada PDF la que más se parece;
+    /// si no se parece ninguna, detecta los campos del formulario
+    /// [por defecto: detecta los campos de los formularios]
+    #[arg(short = 't', long = "plantilla")]
     plantillas: Vec<PathBuf>,
     /// Archivo .xlsx, .csv o .json con los datos
     #[arg(short, long)]
@@ -66,7 +71,10 @@ fn nucleo(runtime: PathBuf) -> Resultado<Nucleo> {
 
 pub fn crear(runtime: PathBuf, c: Crear) -> Resultado {
     let doc = nucleo(runtime)?.analizar(&c.pdf, &Opciones::default())?;
-    let campos: Vec<Campo> = if c.zonas.is_empty() {
+    let mut detectados = if c.formulario { detectar_formulario(&doc).campos } else { Vec::new() };
+    let mut campos: Vec<Campo> = if c.zonas.is_empty() && c.formulario {
+        Vec::new()
+    } else if c.zonas.is_empty() {
         buscar_habituales(&doc).iter().map(|h| h.a_campo()).collect()
     } else {
         let pedido = |z: ZonaPedida| {
@@ -75,8 +83,11 @@ pub fn crear(runtime: PathBuf, c: Crear) -> Resultado {
         };
         c.zonas.into_iter().map(pedido).collect()
     };
+    // Lo marcado a mano manda sobre lo detectado en el mismo sitio.
+    detectados.retain(|d| !campos.iter().any(|c| c.pisa(d)));
+    campos.extend(detectados);
     if campos.is_empty() {
-        return Err("no se ha encontrado ningún dato habitual; indica las zonas con --zona".into());
+        return Err("no se ha encontrado ningún campo; indica las zonas con --zona".into());
     }
     let nombre = c.salida.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let plantilla = Plantilla::crear(nombre, &doc, sin_repetir(campos));
@@ -126,23 +137,13 @@ pub fn extraer(runtime: PathBuf, e: Extraer) -> Resultado {
                 continue;
             }
         };
-        let plantilla = match &plantillas[..] {
-            [unica] => unica,
-            varias => match elegir(varias, &doc) {
-                Some((p, _)) => p,
-                None => {
-                    fallidos += 1;
-                    eprintln!("  No se parece a ninguna plantilla");
-                    continue;
-                }
-            },
-        };
-        let nuevos = aplicar(&nucleo, plantilla, &doc, ruta, &opciones, e.varios);
-        for c in nuevos.iter().flat_map(|r| &r.campos) {
-            let marca = if c.estado == Estado::Correcto { "" } else { "  <- revisar" };
-            let valor = if c.valor.is_empty() { &c.texto } else { &c.valor };
-            println!("  {}: {}{marca}", c.nombre, valor.replace('\n', " / "));
+        let nuevos = nucleo.extraer_campos(ruta, &doc, &plantillas, e.varios, &opciones);
+        if nuevos.is_empty() {
+            fallidos += 1;
+            eprintln!("  {}", if plantillas.is_empty() { "No parece un formulario" } else { "No se parece a ninguna plantilla ni es un formulario" });
+            continue;
         }
+        nuevos.iter().for_each(mostrar);
         registros.extend(nuevos);
     }
     guardar(&registros, &e.salida)?;
@@ -150,28 +151,11 @@ pub fn extraer(runtime: PathBuf, e: Extraer) -> Resultado {
     if fallidos > 0 { Err(format!("{fallidos} archivos se han quedado sin datos").into()) } else { Ok(()) }
 }
 
-/// Aplica la plantilla y vuelve a leer en la imagen las zonas vacías o dudosas.
-fn aplicar(
-    nucleo: &Nucleo,
-    plantilla: &Plantilla,
-    doc: &Documento,
-    ruta: &Path,
-    opciones: &Opciones,
-    varios: bool,
-) -> Vec<ce_campos::Registro> {
-    // Se guarda la última página dibujada: los campos suelen ir seguidos.
-    let mut ultima: Option<(u32, PaginaPreparada)> = None;
-    let mut releer = |p: &Pagina, zona: Rect| -> Option<Vec<Linea>> {
-        if ultima.as_ref().is_none_or(|(n, _)| *n != p.numero) {
-            ultima = Some((p.numero, nucleo.preparar_pagina(ruta, p.numero, p.enderezado, opciones).ok()?));
-        }
-        let (_, preparada) = ultima.as_ref()?;
-        Some(nucleo.leer_zona(preparada, zona, TipoBloque::Parrafo).ok()?.lineas)
-    };
-    if varios {
-        plantilla.extraer_varios(doc, &mut releer)
-    } else {
-        vec![plantilla.extraer_con(doc, &mut releer)]
+fn mostrar(r: &ce_campos::Registro) {
+    for c in &r.campos {
+        let marca = if c.estado == Estado::Correcto { "" } else { "  <- revisar" };
+        let valor = if c.valor.is_empty() { &c.texto } else { &c.valor };
+        println!("  {}: {}{marca}", c.nombre, valor.replace('\n', " / "));
     }
 }
 
