@@ -167,6 +167,17 @@ fn pdf_con_el_texto_encima_del_original() {
     assert!(texto.contains("señal") && texto.contains("1.054,76"), "{texto}");
 }
 
+#[test]
+fn pdf_con_texto_desde_una_imagen_y_un_postscript() {
+    for (archivo, paginas) in [("factura_foto.jpg", 1), ("contrato_varias_paginas.tif", 2), ("contrato.ps", 2)] {
+        let original = raiz().join("pruebas/entradas").join(archivo);
+        let destino = carpeta("entradas").join(format!("{archivo}.pdf"));
+        pdf::exportar(&documento(), &original, &destino, &Default::default(), &SinImagenes).unwrap();
+        assert_eq!(lopdf::Document::load(&destino).unwrap().get_pages().len(), paginas);
+        assert!(texto_pdf(&destino).contains("señal"), "{archivo}");
+    }
+}
+
 /// Cada documento, del PDF a todos los formatos.
 #[test]
 #[ignore = "necesita los modelos"]
