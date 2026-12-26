@@ -5,7 +5,7 @@ fn bloque(id: &str, tipo: TipoBloque, texto: &str, y: f32, alto: f32) -> Bloque 
     let caja = Rect { x: 50.0, y, ancho: 6.0 * texto.len() as f32, alto };
     let palabras = texto
         .split(' ')
-        .map(|t| Palabra { texto: t.into(), caja, confianza: 0.9, estilo: None, texto_ocr: None })
+        .map(|t| Palabra { texto: t.into(), caja, confianza: 0.9, estilo: None, texto_ocr: None, lecturas: vec![] })
         .collect();
     Bloque {
         id: id.into(), tipo, tipo_detectado: None, caja, confianza: 0.9, nivel: None,
@@ -129,6 +129,62 @@ fn sin_cambios_no_aprende_y_el_archivo_se_recupera() {
     p.guardar(&ruta).unwrap();
     assert_eq!(Perfil::cargar(&ruta).unwrap().corregir("Ecologia", 1.0).as_deref(), Some("Ecología"));
     fs::remove_dir_all(carpeta).unwrap();
+}
+
+/// Una página en la que el OCR dudaba en la última palabra, con esas otras lecturas.
+fn con_dudas(texto: &str, confianza: f32, lecturas: &[(&str, f32)]) -> Documento {
+    let mut doc = parrafo(texto);
+    let palabras = &mut doc.paginas[0].bloques[0].lineas[0].palabras;
+    palabras.iter_mut().for_each(|p| p.confianza = 0.9999);
+    let ultima = palabras.last_mut().unwrap();
+    ultima.confianza = confianza;
+    ultima.lecturas = lecturas.iter().map(|(t, v)| Lectura { texto: t.to_string(), ventaja: *v }).collect();
+    doc
+}
+
+#[test]
+fn la_frase_decide_entre_dos_palabras_que_existen() {
+    let p = Perfil::con_base();
+    let corregido = |texto: &str, lecturas: &[(&str, f32)]| {
+        let mut doc = con_dudas(texto, 0.55, lecturas);
+        p.aplicar(&mut doc);
+        doc.texto()
+    };
+    assert_eq!(corregido("Con arreglo a lo dispuesto en la presente lev", &[("ley", -0.3)]), "Con arreglo a lo dispuesto en la presente ley");
+    // Con las mismas dudas, lo que ya encaja en la frase se queda como está.
+    let bien = "Con arreglo a lo dispuesto en la presente ley";
+    assert_eq!(corregido(bien, &[("lev", -0.3), ("rey", -0.3)]), bien);
+}
+
+#[test]
+fn respeta_un_documento_que_no_pone_tildes() {
+    let p = Perfil::con_base();
+    let corregido = |antes: &str| {
+        let mut doc = con_dudas(&format!("{antes} de la ADMINISTRACION"), 0.9, &[("ADMINISTRACIÓN", -3.0)]);
+        p.aplicar(&mut doc);
+        doc.texto().ends_with("ADMINISTRACIÓN")
+    };
+    assert!(corregido("RESOLUCIÓN DE LA COMISIÓN SOBRE LA GESTIÓN Y LA EDUCACIÓN"));
+    assert!(!corregido("RESOLUCION DE LA COMISION SOBRE LA GESTION Y LA EDUCACION"));
+}
+
+#[test]
+fn no_quita_letras_de_los_extremos_ni_llamadas_a_notas() {
+    assert!(pierde_un_extremo("derechosy", "derechos"));
+    // Una mancha sí se lee como una «i» de más, y una letra se puede leer dos veces.
+    assert!(!pierde_un_extremo("iBonito", "Bonito") && !pierde_un_extremo("losss", "loss"));
+    let p = Perfil::con_base();
+    for (texto, otra) in [("los derechosy", "derechos"), ("el MERCADO1", "MERCADO"), ("el Nº", "No")] {
+        let mut doc = con_dudas(&format!("Este es el texto de la página sobre {texto}"), 0.6, &[(otra, -0.2)]);
+        p.aplicar(&mut doc);
+        assert!(doc.texto().ends_with(texto), "{texto}: {}", doc.texto());
+    }
+}
+
+#[test]
+fn el_contexto_conoce_las_parejas_corrientes() {
+    assert!(contexto::afinidad("presente", "ley") > contexto::afinidad("presente", "lev"));
+    assert!(contexto::afinidad("artículo", contexto::CIFRA) > 0.0);
 }
 
 /// Un impreso de doce renglones con palabras fijas, desplazado `dy`.

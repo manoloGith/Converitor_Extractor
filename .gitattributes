@@ -1,2 +1,5 @@
 # Algunos PostScript cuentan los bytes: no se tocan los finales de línea.
 /pruebas/entradas/* -text
+# Datos binarios, aunque Git los tome por texto.
+*.bin binary
+*.fst binary

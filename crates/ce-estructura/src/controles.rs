@@ -1,6 +1,7 @@
 //! Huecos de un formulario impreso: líneas y recuadros donde se escribe.
 
 use crate::imagen::Segmento;
+use crate::redondas::poner_letras;
 use ce_modelo::{Bloque, Control, Palabra, Rect, TipoBloque, TipoControl};
 
 /// Añade a los campos rellenables del PDF las casillas y los huecos impresos.
@@ -17,6 +18,9 @@ pub fn completar_controles(
         let menor = |c: &Control| r.interseccion(&c.caja) > 0.3 * r.area().min(c.caja.area());
         !v[..digitales].iter().any(menor)
     };
+    let (mut redondas, casillas): (Vec<Control>, Vec<Control>) = casillas.into_iter().partition(|c| c.tipo == TipoControl::Opcion);
+    redondas.retain(|c| !palabras.iter().any(|p| es_letra(c, p)) && libre(controles, &c.caja));
+    poner_letras(&mut redondas, &palabras);
     for c in casillas {
         // Un dibujo dentro de una palabra digital es una letra. Las cajas del OCR no son
         // tan exactas y a menudo abarcan la casilla de al lado: «□Nacimiento».
@@ -34,6 +38,7 @@ pub fn completar_controles(
             controles.push(c);
         }
     }
+    controles.extend(redondas);
     for r in huecos(segmentos, bloques, &palabras, ancho) {
         if libre(controles, &r) && !controles[digitales..].iter().any(|c| r.interseccion(&c.caja) > 0.5 * r.area().min(c.caja.area())) {
             controles.push(Control {
@@ -46,6 +51,20 @@ pub fn completar_controles(
             });
         }
     }
+}
+
+/// Un círculo dentro de una palabra es una «O». Junto al principio o al final puede ser
+/// una casilla que el OCR ha pegado a su texto: «OSí».
+fn es_letra(c: &Control, p: &Palabra) -> bool {
+    let letras = p.texto.chars().filter(|c| c.is_alphanumeric()).count();
+    let (x, y) = c.caja.centro();
+    // «Ⓐ» en un PDF digital: el círculo es bastante mayor que la letra de dentro.
+    let suelta = letras == 1 && (p.estilo.is_none() || c.caja.alto > 1.25 * p.caja.alto);
+    if !p.caja.contiene((x, y)) || letras == 0 || suelta {
+        return false;
+    }
+    let al_borde = x - p.caja.x < 1.2 * c.caja.ancho || p.caja.derecha() - x < 1.2 * c.caja.ancho;
+    p.estilo.is_some() || !al_borde || c.caja.alto < 0.7 * p.caja.alto
 }
 
 fn huecos(segmentos: &[Segmento], bloques: &[Bloque], palabras: &[&Palabra], ancho: f32) -> Vec<Rect> {
@@ -135,7 +154,7 @@ mod pruebas {
 
     fn bloque(x: f32, y: f32, texto: &str) -> Bloque {
         let caja = Rect { x, y, ancho: 5.0 * texto.chars().count() as f32, alto: 10.0 };
-        let palabra = Palabra { texto: texto.into(), caja, confianza: 1.0, estilo: None, texto_ocr: None };
+        let palabra = Palabra { texto: texto.into(), caja, confianza: 1.0, estilo: None, texto_ocr: None, lecturas: vec![] };
         Bloque {
             id: String::new(),
             tipo: TipoBloque::Parrafo,

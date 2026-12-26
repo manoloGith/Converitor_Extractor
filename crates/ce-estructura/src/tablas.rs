@@ -388,6 +388,8 @@ fn partir_por_bordes(p: Palabra, celdas: &[Celda]) -> Vec<Palabra> {
     let parte = |ls: &[char], x0: f32, x1: f32| Palabra {
         texto: ls.iter().collect(),
         caja: Rect::desde_bordes(x0, p.caja.y, x1, p.caja.abajo()),
+        // Las del entero no valen para un trozo.
+        lecturas: vec![],
         ..p.clone()
     };
     let resto = parte(&letras[corte..], x + 0.1, p.caja.derecha());
@@ -556,7 +558,7 @@ mod pruebas {
     }
     fn palabra(texto: &str, x: f32, y: f32) -> Palabra {
         let caja = Rect { x, y, ancho: 5.0 * texto.chars().count() as f32, alto: 10.0 };
-        Palabra { texto: texto.into(), caja, confianza: 1.0, estilo: None, texto_ocr: None }
+        Palabra { texto: texto.into(), caja, confianza: 1.0, estilo: None, texto_ocr: None, lecturas: vec![] }
     }
 
     #[test]
@@ -567,6 +569,7 @@ mod pruebas {
             confianza: 1.0,
             estilo: None,
             texto_ocr: None,
+            lecturas: vec![],
         };
         let mut palabras: Vec<Palabra> = (0..12)
             .flat_map(|f| (0..3).map(move |c| (f, c)))

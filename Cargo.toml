@@ -25,6 +25,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 lopdf = { version = "0.48", default-features = false }
 thiserror = "2"
+ndarray = "0.17"
 oar-ocr = { version = "=0.12.0", default-features = false, features = ["simd"] }
 # load-dynamic: onnxruntime.dll se carga al arrancar, no hace falta para compilar.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic"] }

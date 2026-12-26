@@ -48,7 +48,7 @@ fn linea(texto: &str, x: f32, y: f32) -> Linea {
             let ancho = 6.0 * t.chars().count() as f32;
             let caja = Rect { x: inicio, y, ancho, alto: 12.0 };
             inicio += ancho + 3.0;
-            Palabra { texto: t.into(), caja, confianza: 0.9, estilo: None, texto_ocr: None }
+            Palabra { texto: t.into(), caja, confianza: 0.9, estilo: None, texto_ocr: None, lecturas: vec![] }
         })
         .collect();
     Linea { caja: Rect::envolver(palabras.iter().map(|p| &p.caja)).unwrap(), palabras }

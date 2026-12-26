@@ -89,7 +89,7 @@ mod pruebas {
 
     fn palabra(texto: &str, x: f32, y: f32) -> Palabra {
         let caja = Rect { x, y, ancho: 5.0 * texto.chars().count() as f32, alto: 10.0 };
-        Palabra { texto: texto.into(), caja, confianza: 0.9, estilo: None, texto_ocr: None }
+        Palabra { texto: texto.into(), caja, confianza: 0.9, estilo: None, texto_ocr: None, lecturas: vec![] }
     }
 
     #[test]

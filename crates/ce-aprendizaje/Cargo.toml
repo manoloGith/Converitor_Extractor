@@ -5,11 +5,12 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-license = "MIT AND CC-BY-SA-4.0"
+license = "MIT AND CC-BY-SA-4.0 AND MPL-1.1"
 publish = false
 
 [dependencies]
 ce-campos.workspace = true
 ce-modelo.workspace = true
+fst = "0.4"
 serde.workspace = true
 serde_json.workspace = true

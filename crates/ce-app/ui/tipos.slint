@@ -126,6 +126,7 @@ export global Programa {
     in property <float> escala: 1;
     in property <[Marco]> marcos;
     in property <[Marco]> dudas-pagina;
+    in property <[Marco]> firmas-pagina;
     in property <Marco> provisional;
     in property <bool> hay-provisional;
     in property <int> cursor;
@@ -278,6 +279,7 @@ export global Estilo {
         if tipo == 9 { return #5d6d7e; }
         if tipo == 10 { return #117a65; }
         if tipo == 11 { return #ba4a00; }
+        if tipo == 102 { return #1b7f5c; }
         if tipo == 100 { return #d9730d; }
         if tipo == 101 { return #6b4fd8; }
         return #2e8b57;

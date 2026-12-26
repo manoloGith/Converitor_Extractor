@@ -1,13 +1,14 @@
 //! Pone en una página lo que se ha leído en una zona marcada por una persona.
 
 use crate::{es_texto, id_libre, quitar_palabras};
-use ce_modelo::{Bloque, Control, Linea, Pagina, Rect, TipoBloque};
+use ce_modelo::{Bloque, Control, Linea, Pagina, Rect, TipoBloque, TipoControl};
 
 /// Cambia lo que hay en `zona` por los bloques leídos y devuelve sus identificadores.
 ///
 /// `en_lugar_de` es el bloque que se vuelve a leer: el primero de los nuevos
 /// conserva su identificador, y así el aprendizaje sabe qué era antes. Los
-/// controles, si se dan, sustituyen a los huecos y casillas impresos de la zona.
+/// controles, si se dan, sustituyen a los huecos y casillas impresos de la zona, pero
+/// no a las firmas.
 pub fn poner_zona(p: &mut Pagina, zona: &Rect, en_lugar_de: Option<&str>, mut nuevos: Vec<Bloque>, controles: Option<Vec<Control>>) -> Vec<String> {
     let solo_texto = nuevos.iter().all(|b| es_texto(b.tipo) || b.tipo == TipoBloque::Tabla);
     let suyo = p.bloques.iter().position(|b| Some(b.id.as_str()) == en_lugar_de);
@@ -48,7 +49,7 @@ pub fn poner_zona(p: &mut Pagina, zona: &Rect, en_lugar_de: Option<&str>, mut nu
         p.bloques.insert((sitio + i).min(p.bloques.len()), b);
     }
     if let Some(nuevos) = controles {
-        p.controles.retain(|c| !c.nombre.is_empty() || !zona.contiene(c.caja.centro()));
+        p.controles.retain(|c| !c.nombre.is_empty() || c.tipo == TipoControl::Firma || !zona.contiene(c.caja.centro()));
         poner_controles(p, nuevos);
     }
     ids
@@ -58,7 +59,7 @@ pub fn poner_zona(p: &mut Pagina, zona: &Rect, en_lugar_de: Option<&str>, mut nu
 pub fn poner_controles(p: &mut Pagina, nuevos: impl IntoIterator<Item = Control>) {
     let pisa = |c: &Control, n: &Control| c.caja.interseccion(&n.caja) > 0.3 * c.caja.area().min(n.caja.area());
     for n in nuevos {
-        if !p.controles.iter().any(|c| pisa(c, &n)) {
+        if !p.controles.iter().any(|c| c.tipo != TipoControl::Firma && pisa(c, &n)) {
             p.controles.push(n);
         }
     }

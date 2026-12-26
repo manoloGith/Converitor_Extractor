@@ -11,7 +11,7 @@ fn pagina(numero: u32, textos: &[(f32, f32, &str)]) -> Pagina {
                 let ancho = 5.0 * t.chars().count() as f32;
                 let caja = Rect { x: izquierda, y, ancho, alto: 10.0 };
                 izquierda += ancho + 3.0;
-                Palabra { texto: t.into(), caja, confianza: 1.0, estilo: None, texto_ocr: None }
+                Palabra { texto: t.into(), caja, confianza: 1.0, estilo: None, texto_ocr: None, lecturas: vec![] }
             })
             .collect();
         let caja = Rect::envolver(palabras.iter().map(|p| &p.caja)).unwrap();
@@ -300,6 +300,62 @@ fn campos_rellenables_del_pdf() {
     ]);
     let plantilla = Plantilla::crear("Alta", &doc("", false), f.campos);
     assert_eq!(valores(&plantilla.extraer(&doc("ana@ejemplo.es", true))), ["ana@ejemplo.es", "Sí", "Efectivo"]);
+}
+
+#[test]
+fn hoja_de_respuestas_y_casillas_redondas() {
+    let mut p = pagina(1, &[(50.0, 100.0, "01"), (50.0, 130.0, "02"), (50.0, 200.0, "Pago:"), (125.0, 200.0, "Tarjeta"), (215.0, 200.0, "Efectivo")]);
+    for (fila, buena) in [(0, "C"), (1, "A")] {
+        for (i, letra) in ["A", "B", "C"].into_iter().enumerate() {
+            p.controles.push(control(TipoControl::Opcion, 100.0 + 30.0 * i as f32, 100.0 + 30.0 * fila as f32, 10.0, "", letra, letra == buena));
+        }
+    }
+    p.controles.push(control(TipoControl::Opcion, 110.0, 200.0, 10.0, "", "", false));
+    p.controles.push(control(TipoControl::Opcion, 200.0, 200.0, 10.0, "", "", true));
+    let doc = documento("examen.pdf", vec![p]);
+    let r = extraer_automatico(&[], &doc, false, &mut |_, _| None).remove(0);
+    let vistos: Vec<_> = r.campos.iter().map(|c| (c.nombre.as_str(), c.valor.as_str())).collect();
+    assert_eq!(vistos, [("01", "C"), ("02", "A"), ("Tarjeta", "No"), ("Efectivo", "Sí")]);
+    // Un recuadro sobre todas las opciones da la elegida.
+    let campo = Campo::nuevo("Pago", TipoCampo::Texto, 1, Rect { x: 100.0, y: 195.0, ancho: 200.0, alto: 20.0 });
+    assert_eq!(leer(&doc, &campo).valor, "Efectivo");
+}
+
+#[test]
+fn firmas_puestas_y_sin_poner() {
+    let hoja = |firmada: bool, confianza: f32| {
+        let mut p = pagina(1, &[
+            (50.0, 50.0, "Autorización de recogida"),
+            (50.0, 100.0, "Nombre:"),
+            (92.0, 100.0, "Ana"),
+            (50.0, 300.0, "Firma del solicitante:"),
+            (350.0, 300.0, "Firma del testigo:"),
+        ]);
+        p.controles = vec![
+            control(TipoControl::Hueco, 90.0, 98.0, 250.0, "", "", false),
+            control(TipoControl::Casilla, 50.0, 140.0, 10.0, "", "", true),
+        ];
+        if firmada {
+            let caja = Rect { x: 60.0, y: 320.0, ancho: 110.0, alto: 45.0 };
+            p.controles.push(Control { caja, confianza, ..control(TipoControl::Firma, 0.0, 0.0, 0.0, "", "", true) });
+        }
+        documento("autorizacion.pdf", vec![p])
+    };
+    let firmada = hoja(true, 0.95);
+    let campos: Vec<Campo> = detectar_formulario(&firmada).campos.into_iter().filter(|c| c.tipo == TipoCampo::Firma).collect();
+    let nombres: Vec<_> = campos.iter().map(|c| c.nombre.as_str()).collect();
+    assert_eq!(nombres, ["Firma del testigo", "Firma del solicitante"]);
+
+    let plantilla = Plantilla::crear("Autorización", &firmada, campos);
+    assert_eq!(valores(&plantilla.extraer(&firmada)), ["No", "Sí"]);
+    assert_eq!(valores(&plantilla.extraer(&hoja(false, 1.0))), ["No", "No"]);
+    // Si es dudosa o si hace falta y no está, se avisa.
+    assert_eq!(plantilla.extraer(&hoja(true, 0.55)).campos[1].estado, Estado::Dudoso);
+    let zona = Rect { x: 40.0, y: 310.0, ancho: 150.0, alto: 60.0 };
+    let propuesto = sugerir(&firmada, 1, zona);
+    assert_eq!(propuesto.tipo, TipoCampo::Firma);
+    let falta = leer(&hoja(false, 1.0), &Campo { obligatorio: true, ..propuesto });
+    assert_eq!((falta.valor.as_str(), falta.motivo.as_deref()), ("No", Some("falta la firma")));
 }
 
 #[test]

@@ -129,6 +129,7 @@ impl Nucleo {
         }
         if self.config.corregir {
             self.perfil().corregir_palabras(&mut palabras);
+            ce_campos::comprobar_linea(&mut palabras);
         }
         Ok(agrupar_en_lineas(palabras))
     }
@@ -144,6 +145,7 @@ impl Nucleo {
             palabras.retain(|p| margen.contiene(p.caja.centro()));
             if self.config.corregir {
                 self.perfil().corregir_palabras(&mut palabras);
+                ce_campos::comprobar_linea(&mut palabras);
             }
         }
         Ok(palabras)
