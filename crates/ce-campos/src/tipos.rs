@@ -17,6 +17,8 @@ pub enum TipoCampo {
     Iban,
     Telefono,
     Correo,
+    /// Casilla de un formulario: `Sí` o `No`.
+    Casilla,
     /// Filas y columnas de una tabla.
     Tabla,
 }
@@ -37,9 +39,9 @@ const CONTROL: &str = "la letra o el dígito de control no coincide";
 const DIA_MES: &str = "el día y el mes parecen cambiados de orden";
 
 impl TipoCampo {
-    pub const TODOS: [TipoCampo; 9] = [
+    pub const TODOS: [TipoCampo; 10] = [
         Self::Texto, Self::Numero, Self::Importe, Self::Fecha, Self::Nif, Self::Iban, Self::Telefono, Self::Correo,
-        Self::Tabla,
+        Self::Casilla, Self::Tabla,
     ];
 
     /// Nombre para mostrar.
@@ -53,6 +55,7 @@ impl TipoCampo {
             Self::Iban => "IBAN",
             Self::Telefono => "Teléfono",
             Self::Correo => "Correo electrónico",
+            Self::Casilla => "Casilla",
             Self::Tabla => "Tabla",
         }
     }
@@ -64,6 +67,7 @@ impl TipoCampo {
             Self::Fecha | Self::Telefono => 6,
             Self::Iban => 9,
             Self::Correo => 3,
+            Self::Casilla => 1,
             Self::Texto | Self::Tabla => usize::MAX,
         }
     }
@@ -73,6 +77,9 @@ impl TipoCampo {
         if matches!(self, Self::Texto | Self::Tabla) {
             let valor = texto.trim();
             return (!valor.is_empty()).then(|| Interpretado { valor: valor.into(), aviso: None });
+        }
+        if self == Self::Casilla {
+            return marca(texto).map(|si| Interpretado { valor: if si { "Sí" } else { "No" }.into(), aviso: None });
         }
         // Una fecha o un IBAN pueden seguir en la línea siguiente; una cifra no.
         let en_varias = matches!(self, Self::Fecha | Self::Iban | Self::Correo);
@@ -115,7 +122,7 @@ impl TipoCampo {
     pub(crate) fn exacto(self, texto: &str) -> Option<Interpretado> {
         let texto = texto.trim_end_matches(['.', ',', ';', ':']).trim_start_matches([':', ';', ',', '.', '=']).trim();
         match self {
-            Self::Texto | Self::Tabla => None,
+            Self::Texto | Self::Tabla | Self::Casilla => None,
             Self::Numero | Self::Importe => numero(texto, self == Self::Importe),
             Self::Fecha => fecha(texto),
             Self::Nif => nif(texto),
@@ -123,6 +130,16 @@ impl TipoCampo {
             Self::Telefono => telefono(texto),
             Self::Correo => correo(texto),
         }
+    }
+}
+
+/// Interpreta lo leído en una casilla: una equis es sí; un cuadro vacío, no.
+fn marca(texto: &str) -> Option<bool> {
+    let limpio: String = texto.chars().filter(|c| !c.is_whitespace() && !"[]()|".contains(*c)).collect();
+    match limpio.to_lowercase().as_str() {
+        "x" | "v" | "✓" | "✔" | "✗" | "✘" | "☒" | "☑" | "■" | "sí" | "si" | "×" => Some(true),
+        "☐" | "□" | "no" => Some(false),
+        _ => None,
     }
 }
 

@@ -1033,6 +1033,7 @@ name = "ce-nucleo"
 version = "0.1.0"
 dependencies = [
  "ce-aprendizaje",
+ "ce-campos",
  "ce-estructura",
  "ce-modelo",
  "ce-ocr",

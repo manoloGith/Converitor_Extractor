@@ -38,9 +38,43 @@ pub struct Pagina {
     pub columnas: u32,
     /// Bloques en orden de lectura.
     pub bloques: Vec<Bloque>,
+    /// Casillas, huecos y campos para rellenar.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub controles: Vec<Control>,
     /// Motivo por el que la página no se pudo analizar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+/// Sitio de un formulario donde se escribe o se marca algo.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Control {
+    pub tipo: TipoControl,
+    pub caja: Rect,
+    /// Nombre interno, si es un campo rellenable del PDF. Las opciones de un
+    /// mismo grupo lo comparten.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub nombre: String,
+    /// Lo escrito en un campo rellenable. El de un hueco impreso está en los bloques.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub valor: String,
+    #[serde(default)]
+    pub marcado: bool,
+    /// Seguridad de que está o no marcado, de 0 a 1.
+    pub confianza: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TipoControl {
+    /// Campo de texto o lista rellenable del PDF.
+    Texto,
+    /// Casilla que se marca, rellenable o impresa.
+    Casilla,
+    /// Opción de un grupo en el que solo se elige una.
+    Opcion,
+    /// Línea o recuadro impreso donde se escribe.
+    Hueco,
 }
 
 /// De dónde sale el texto de una página.
@@ -286,6 +320,7 @@ impl Pagina {
         }
         self.ancho *= f;
         self.alto *= f;
+        self.controles.iter_mut().for_each(|c| c.caja = c.caja.escalar(f));
         for b in &mut self.bloques {
             b.caja = b.caja.escalar(f);
             lineas(&mut b.lineas, f);

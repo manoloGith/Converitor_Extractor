@@ -20,11 +20,16 @@
 //! # Ok::<(), std::io::Error>(())
 //! ```
 //!
+//! En los formularios no hace falta marcar nada: [`detectar_formulario`] encuentra
+//! los campos rellenables, las casillas, los huecos y las celdas. Son campos como
+//! los marcados a mano, así que una plantilla puede mezclar unos y otros.
+//!
 //! Solo depende del modelo de documento. Todas las medidas van en puntos, en la
 //! página ya enderezada, como las de [`ce_modelo::Bloque::caja`].
 
 mod alinear;
 mod extraer;
+mod formulario;
 mod guardar;
 mod habituales;
 mod plantilla;
@@ -33,6 +38,7 @@ mod tipos;
 
 pub use alinear::Ancla;
 pub use extraer::{Estado, Registro, Valor, leer};
+pub use formulario::{Formulario, detectar_formulario, extraer_automatico, extraer_formulario};
 pub use guardar::{a_csv, a_json, guardar};
 #[cfg(feature = "excel")]
 pub use guardar::a_xlsx;

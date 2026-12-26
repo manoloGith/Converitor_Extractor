@@ -17,9 +17,10 @@ pub mod rutas;
 mod vinetas;
 
 use ce_aprendizaje::Perfil;
-use ce_estructura::imagen::{buscar_segmentos, enderezar, estimar_inclinacion};
-use ce_estructura::{DetectorDocLayout, DetectorZonas, EntradaPagina, SinDetector, Zona, bloque_en_zona, montar};
-use ce_modelo::{Bloque, Documento, Enderezado, OrigenTexto, Pagina, Palabra, Rect, TipoBloque, VERSION_FORMATO};
+use ce_campos::{Plantilla, Registro};
+use ce_estructura::imagen::{buscar_casillas, buscar_segmentos, enderezar, estimar_inclinacion};
+use ce_estructura::{DetectorDocLayout, DetectorZonas, EntradaPagina, SinDetector, Zona, bloque_en_zona, completar_controles, montar};
+use ce_modelo::{Bloque, Control, Documento, Enderezado, OrigenTexto, Pagina, Palabra, Rect, TipoBloque, VERSION_FORMATO};
 use ce_ocr::{ErrorOcr, MotorOcr, MotorPaddle};
 use ce_pdf::{ErrorPdf, LectorPdf, PaginaPdf, texto_fiable};
 use image::{RgbImage, imageops};
@@ -28,6 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 pub use ce_aprendizaje::Aprendido;
+pub use ce_campos as campos;
 pub use ce_estructura as estructura;
 pub use ce_modelo as modelo;
 pub use ce_ocr as ocr;
@@ -295,6 +297,31 @@ impl Nucleo {
         })
     }
 
+    /// Saca los datos de un documento ya analizado y vuelve a leer en la imagen los
+    /// que falten o sean dudosos.
+    ///
+    /// Usa la plantilla que más se parece. Si no se parece ninguna, o no se da
+    /// ninguna, detecta los campos del formulario. Devuelve una lista vacía si el
+    /// documento tampoco es un formulario. Con `varios`, el PDF contiene varios
+    /// documentos iguales seguidos.
+    pub fn extraer_campos(&self, ruta: impl AsRef<Path>, doc: &Documento, plantillas: &[Plantilla], varios: bool, opciones: &Opciones) -> Vec<Registro> {
+        let ruta = ruta.as_ref();
+        // Se guarda la última página dibujada: los campos suelen ir seguidos.
+        let mut ultima: Option<(u32, PaginaPreparada)> = None;
+        let mut releer = |p: &Pagina, zona: Rect| {
+            if ultima.as_ref().is_none_or(|(n, _)| *n != p.numero) {
+                ultima = Some((p.numero, self.preparar_pagina(ruta, p.numero, p.enderezado, opciones).ok()?));
+            }
+            Some(self.leer_zona(&ultima.as_ref()?.1, zona, TipoBloque::Parrafo).ok()?.lineas)
+        };
+        match plantillas {
+            // La única que hay se usa aunque el documento se parezca poco.
+            [p] if varios => p.extraer_varios(doc, &mut releer),
+            [p] => vec![p.extraer_con(doc, &mut releer)],
+            _ => ce_campos::extraer_automatico(plantillas, doc, varios, &mut releer),
+        }
+    }
+
     /// Lee solo una zona, en puntos de la página enderezada, como un bloque del tipo pedido.
     ///
     /// Es para las zonas que dibuja o cambia una persona, y para releer un dato que
@@ -345,7 +372,7 @@ impl Nucleo {
     fn analizar_pagina(&self, numero: u32, pagina: PaginaPdf, op: &Opciones) -> Result<Pagina, ErrorNucleo> {
         let digital = self.es_digital(&pagina, op);
         let escala = pagina.escala;
-        let PaginaPdf { mut ancho, mut alto, mut imagen, mut palabras, mut imagenes, .. } = pagina;
+        let PaginaPdf { mut ancho, mut alto, mut imagen, mut palabras, mut imagenes, mut controles, .. } = pagina;
         let mut giro = Enderezado::default();
         let mut origen = OrigenTexto::Digital;
         if digital {
@@ -374,16 +401,15 @@ impl Nucleo {
             let detectadas = self.detector()?.detectar(&imagen)?;
             detectadas.into_iter().map(|z| Zona { caja: z.caja.escalar(a_puntos), ..z }).collect()
         };
-        let segmentos = buscar_segmentos(&imagen, escala * 72.0);
-        let montada = montar(EntradaPagina {
-            ancho,
-            alto,
-            palabras,
-            zonas,
-            segmentos: segmentos.into_iter().map(|s| s.escalar(a_puntos)).collect(),
-            imagenes,
-        });
+        let segmentos: Vec<_> =
+            buscar_segmentos(&imagen, escala * 72.0).into_iter().map(|s| s.escalar(a_puntos)).collect();
+        let montada = montar(EntradaPagina { ancho, alto, palabras, zonas, segmentos: segmentos.clone(), imagenes });
         let mut bloques = montada.bloques;
+        for c in &mut controles {
+            c.caja = girar(&c.caja, giro, ancho, alto);
+        }
+        let casillas = buscar_casillas(&imagen, escala * 72.0).into_iter().map(|c| Control { caja: c.caja.escalar(a_puntos), ..c });
+        completar_controles(&mut controles, casillas, &segmentos, &bloques, ancho);
         if let Some(carpeta) = &op.carpeta_imagenes {
             let recortables =
                 bloques.iter_mut().filter(|b| matches!(b.tipo, TipoBloque::Imagen | TipoBloque::Sello));
@@ -393,7 +419,7 @@ impl Nucleo {
                 b.archivo_imagen = Some(nombre);
             }
         }
-        Ok(Pagina { numero, ancho, alto, origen, enderezado: giro, columnas: montada.columnas, bloques, error: None })
+        Ok(Pagina { numero, ancho, alto, origen, enderezado: giro, columnas: montada.columnas, bloques, controles, error: None })
     }
 
     /// Endereza y lee una página escaneada.
@@ -465,6 +491,16 @@ fn legibilidad(palabras: &[Palabra]) -> f32 {
     if letras > 0.0 { suma / letras } else { 0.0 }
 }
 
+/// Coloca una caja de la página del PDF en la página enderezada.
+fn girar(r: &Rect, giro: Enderezado, ancho: f32, alto: f32) -> Rect {
+    if giro == Enderezado::default() {
+        return *r;
+    }
+    let (x, y) = giro.desde_original(r.centro(), ancho, alto);
+    let (an, al) = if giro.cuartos % 2 == 1 { (r.alto, r.ancho) } else { (r.ancho, r.alto) };
+    Rect { x: x - an / 2.0, y: y - al / 2.0, ancho: an, alto: al }
+}
+
 fn pagina_con_error(numero: u32, e: &ErrorNucleo) -> Pagina {
     Pagina {
         numero,
@@ -474,6 +510,7 @@ fn pagina_con_error(numero: u32, e: &ErrorNucleo) -> Pagina {
         enderezado: Enderezado::default(),
         columnas: 1,
         bloques: Vec::new(),
+        controles: Vec::new(),
         error: Some(e.to_string()),
     }
 }

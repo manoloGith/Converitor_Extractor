@@ -111,7 +111,7 @@ fn documento() -> Documento {
             bloque(TipoBloque::Parrafo, vec![linea("El niño <come> una co-", 60.0, 100.0), linea("liflor muy grande", 60.0, 114.0)]),
             tabla,
         ],
-        error: None,
+        controles: vec![], error: None,
     };
     Documento {
         version_formato: ce_modelo::VERSION_FORMATO,

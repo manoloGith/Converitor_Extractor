@@ -1,6 +1,6 @@
 //! Operaciones de imagen: inclinación, giros y líneas dibujadas.
 
-use ce_modelo::Enderezado;
+use ce_modelo::{Control, Enderezado, Rect, TipoControl};
 use image::{GrayImage, Rgb, RgbImage, imageops};
 
 /// Línea recta dibujada en la página: borde de tabla, subrayado o separador.
@@ -202,6 +202,185 @@ fn en_direccion(tinta: &Tinta, horizontal: bool, ppp: f32) -> Vec<Segmento> {
         .collect()
 }
 
+/// Busca casillas impresas y mira si están marcadas. Las cajas van en píxeles.
+///
+/// Una casilla es un cuadrado suelto de 6,5 a 24 puntos: los de una cuadrícula
+/// comparten sus lados con los vecinos y no cuentan.
+pub fn buscar_casillas(imagen: &RgbImage, ppp: f32) -> Vec<Control> {
+    let gris = imageops::grayscale(imagen);
+    let tinta = Tinta::nueva(&gris);
+    let (minimo, maximo) = ((ppp * 0.09) as usize, (ppp * 0.33) as usize);
+    // Tinta en un punto, con un píxel de margen a los lados.
+    let cerca = |x: usize, y: usize| {
+        (y.saturating_sub(1)..=(y + 1).min(tinta.alto - 1))
+            .any(|y| (x.saturating_sub(1)..=(x + 1).min(tinta.ancho - 1)).any(|x| tinta.en(x, y)))
+    };
+    // Entre una mota de suciedad y una marca clara hay una franja dudosa.
+    let casilla = |caja: Rect| {
+        let relleno = parte_escrita(&gris, &caja);
+        Control {
+            tipo: TipoControl::Casilla,
+            caja,
+            nombre: String::new(),
+            valor: String::new(),
+            marcado: relleno >= 0.055,
+            confianza: if (0.03..0.08).contains(&relleno) { 0.6 } else { 0.97 },
+        }
+    };
+    let mut salida: Vec<Control> = cuadros_sueltos(&tinta, minimo, maximo)
+        .into_iter()
+        // Un cuadro relleno de color es la leyenda de un gráfico.
+        .filter(|c| parte_escrita(&gris, c) < 0.85)
+        .map(casilla)
+        .collect();
+    // Los que tocan otra cosa, como una equis que se sale, se buscan por sus lados.
+    for y in 1..tinta.alto.saturating_sub(minimo + 1) {
+        let mut x = 0;
+        while x < tinta.ancho {
+            let en_fila = |x: usize| tinta.en(x, y) || tinta.en(x, y - 1);
+            if !en_fila(x) {
+                x += 1;
+                continue;
+            }
+            let inicio = x;
+            while x < tinta.ancho && en_fila(x) {
+                x += 1;
+            }
+            let lado = x - inicio;
+            if !(minimo..=maximo).contains(&lado) {
+                continue;
+            }
+            let ya = |c: &Control| c.caja.ampliar(3.0).contiene((inicio as f32 + lado as f32 / 2.0, y as f32));
+            if salida.iter().any(ya) {
+                continue;
+            }
+            let (x0, x1) = (inicio, x - 1);
+            let columna = |x: usize, h: usize| (y..=y + h).filter(|&y| cerca(x, y)).count() * 100 >= (h + 1) * 92;
+            let base = |h: usize| (x0..=x1).filter(|&x| cerca(x, y + h)).count() * 100 >= (x1 - x0 + 1) * 92;
+            let (h0, h1) = (lado * 4 / 5, (lado * 17 / 10).min(tinta.alto - y - 2));
+            // El borde de abajo tiene grosor: vale el último renglón que lo cumple.
+            let Some(h) = (h0..=h1).rev().find(|&h| base(h)) else { continue };
+            if !columna(x0, h) || !columna(x1, h) {
+                continue;
+            }
+            let c = Rect::desde_bordes(x0 as f32, y as f32, x1 as f32, (y + h) as f32);
+            if !es_cuadrado_suelto(&tinta, &c) {
+                continue;
+            }
+            salida.push(casilla(c));
+        }
+    }
+    salida
+}
+
+/// Dibujos aislados con forma de cuadro, aunque estén algo torcidos.
+fn cuadros_sueltos(tinta: &Tinta, minimo: usize, maximo: usize) -> Vec<Rect> {
+    let (ancho, alto) = (tinta.ancho, tinta.alto);
+    let mut visto = vec![false; ancho * alto];
+    let mut pendientes = Vec::new();
+    let mut salida = Vec::new();
+    for inicio in 0..ancho * alto {
+        if visto[inicio] || !tinta.en(inicio % ancho, inicio / ancho) {
+            continue;
+        }
+        visto[inicio] = true;
+        pendientes.push(inicio);
+        let (mut x0, mut y0, mut x1, mut y1) = (ancho, alto, 0, 0);
+        while let Some(i) = pendientes.pop() {
+            let (x, y) = (i % ancho, i / ancho);
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+            for v in y.saturating_sub(1)..=(y + 1).min(alto - 1) {
+                for u in x.saturating_sub(1)..=(x + 1).min(ancho - 1) {
+                    let j = v * ancho + u;
+                    if !visto[j] && tinta.en(u, v) {
+                        visto[j] = true;
+                        pendientes.push(j);
+                    }
+                }
+            }
+        }
+        let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
+        if !(minimo..=maximo).contains(&w) || h * 5 < w * 4 || h * 10 > w * 17 {
+            continue;
+        }
+        // Cada lado tiene tinta de punta a punta; en una letra redonda faltan las esquinas.
+        let banda = (w.min(h) * 14 / 100).max(3);
+        let lleno = |n: usize, hay: &dyn Fn(usize, usize) -> bool| (0..n).filter(|&i| (0..banda).any(|k| hay(i, k))).count() * 100 >= n * 94;
+        let lados = lleno(w, &|i, k| tinta.en(x0 + i, y0 + k))
+            && lleno(w, &|i, k| tinta.en(x0 + i, y1 - k))
+            && lleno(h, &|i, k| tinta.en(x0 + k, y0 + i))
+            && lleno(h, &|i, k| tinta.en(x1 - k, y0 + i));
+        // Un punto gordo o un cuadro macizo no es una casilla.
+        let m = w.min(h) / 4;
+        let (dentro_x, dentro_y) = (x0 + m..=x1 - m, y0 + m..=y1 - m);
+        let total = dentro_x.clone().count() * dentro_y.clone().count();
+        let escrito = dentro_y.flat_map(|y| dentro_x.clone().map(move |x| (x, y))).filter(|&(x, y)| tinta.en(x, y)).count();
+        if lados && escrito * 10 < total * 7 {
+            salida.push(Rect::desde_bordes(x0 as f32, y0 as f32, x1 as f32, y1 as f32));
+        }
+    }
+    salida
+}
+
+/// Descarta letras, que tienen las esquinas redondas, y celdas, cuyas líneas siguen.
+fn es_cuadrado_suelto(tinta: &Tinta, c: &Rect) -> bool {
+    let en = |x: f32, y: f32| {
+        x >= 0.0 && y >= 0.0 && (x as usize) < tinta.ancho && (y as usize) < tinta.alto && tinta.en(x as usize, y as usize)
+    };
+    let alrededor = |x: f32, y: f32| (-1..=1).any(|i| (-1..=1).any(|j| en(x + i as f32, y + j as f32)));
+    let esquinas = [(c.x, c.y), (c.derecha(), c.y), (c.x, c.abajo()), (c.derecha(), c.abajo())];
+    let fuera = 6.0;
+    let prolongadas = esquinas
+        .iter()
+        .flat_map(|&(x, y)| {
+            let (sx, sy) = (if x == c.x { -fuera } else { fuera }, if y == c.y { -fuera } else { fuera });
+            [(x + sx, y), (x, y + sy)]
+        })
+        .filter(|&(x, y)| alrededor(x, y))
+        .count();
+    // El interior junto al borde está limpio en algún lado: si no, es una mancha.
+    let m = 0.2 * c.ancho.min(c.alto);
+    let dentro = c.ampliar(-m);
+    let puntos = 12;
+    let limpio = (0..puntos).filter(|i| {
+        let f = *i as f32 / (puntos - 1) as f32;
+        !en(dentro.x + dentro.ancho * f, dentro.y) || !en(dentro.x + dentro.ancho * f, dentro.abajo())
+    });
+    // Una letra redonda («O», «D», «p») sobresale por el centro de sus lados.
+    let sobresale = |punto: &dyn Fn(f32) -> (f32, f32)| {
+        let con_tinta = (0..puntos).filter(|&i| {
+            let (x, y) = punto(0.15 + 0.7 * i as f32 / (puntos - 1) as f32);
+            en(x, y)
+        });
+        con_tinta.count() * 3 > puntos
+    };
+    let grosor = |x: f32, y: f32, dx: f32, dy: f32| (0..6).take_while(|&i| en(x + dx * i as f32, y + dy * i as f32)).count() as f32;
+    let (mx, my) = c.centro();
+    let lejos = 3.0;
+    let redonda = sobresale(&|f| (c.x + c.ancho * f, c.y - lejos))
+        || sobresale(&|f| (c.x - lejos, c.y + c.alto * f))
+        || sobresale(&|f| (c.derecha() + lejos, c.y + c.alto * f))
+        || sobresale(&|f| (c.x + c.ancho * f, c.abajo() + lejos));
+    let gruesa = grosor(c.x, my, 1.0, 0.0).max(grosor(mx, c.y, 0.0, 1.0)) > 0.25 * c.ancho.min(c.alto);
+    !redonda && !gruesa && esquinas.iter().all(|&(x, y)| alrededor(x, y)) && prolongadas < 3 && limpio.count() >= puntos / 3
+}
+
+/// Parte del interior de una casilla que está escrita, de 0 a 1.
+fn parte_escrita(gris: &GrayImage, c: &Rect) -> f32 {
+    let m = (0.2 * c.ancho.min(c.alto)).max(3.0);
+    let d = c.ampliar(-m);
+    let valores = |r: &Rect| -> Vec<u8> {
+        let (x0, y0) = (r.x.max(0.0) as u32, r.y.max(0.0) as u32);
+        let (x1, y1) = ((r.derecha() as u32).min(gris.width() - 1), (r.abajo() as u32).min(gris.height() - 1));
+        (y0..=y1).flat_map(|y| (x0..=x1).map(move |x| gris.get_pixel(x, y)[0])).collect()
+    };
+    let mut todo = valores(&c.ampliar(m));
+    todo.sort_unstable();
+    let papel = f32::from(todo[todo.len() * 9 / 10]);
+    let dentro = valores(&d);
+    dentro.iter().filter(|&&v| f32::from(v) < 0.68 * papel).count() as f32 / dentro.len().max(1) as f32
+}
+
 /// Tramos `(fila, desde, hasta)` que forman una misma línea dibujada.
 struct Traza {
     tramos: Vec<(usize, usize, usize)>,
@@ -284,6 +463,40 @@ mod pruebas {
         let s = buscar_segmentos(&im, 150.0);
         assert_eq!(s.len(), 2, "{s:?}");
         assert!(s[0].horizontal && (s[0].posicion - 200.0).abs() <= 1.0 && s[0].hasta - s[0].desde > 490.0);
+    }
+
+    #[test]
+    fn encuentra_casillas_y_ve_si_estan_marcadas() {
+        let mut im = RgbImage::from_pixel(600, 300, Rgb([245; 3]));
+        let mut cuadro = |x0: u32, y0: u32, ancho: u32, alto: u32| {
+            for i in 0..=ancho {
+                for g in 0..2 {
+                    im.put_pixel(x0 + i, y0 + g, Rgb([40; 3]));
+                    im.put_pixel(x0 + i, y0 + alto + g, Rgb([40; 3]));
+                }
+            }
+            for i in 0..=alto {
+                for g in 0..2 {
+                    im.put_pixel(x0 + g, y0 + i, Rgb([40; 3]));
+                    im.put_pixel(x0 + ancho - g, y0 + i, Rgb([40; 3]));
+                }
+            }
+        };
+        cuadro(50, 50, 28, 28);
+        cuadro(150, 50, 28, 28);
+        // Una cuadrícula y un hueco alargado no son casillas.
+        for i in 0..4 {
+            cuadro(300 + i * 28, 50, 28, 28);
+        }
+        cuadro(50, 150, 200, 28);
+        for i in 4..25 {
+            for g in 0..3 {
+                im.put_pixel(150 + i + g, 50 + i, Rgb([40; 3]));
+                im.put_pixel(150 + i + g, 78 - i, Rgb([40; 3]));
+            }
+        }
+        let c = buscar_casillas(&im, 200.0);
+        assert_eq!(c.iter().map(|c| (c.caja.x as u32, c.marcado)).collect::<Vec<_>>(), [(50, false), (150, true)], "{c:?}");
     }
 
     #[test]
