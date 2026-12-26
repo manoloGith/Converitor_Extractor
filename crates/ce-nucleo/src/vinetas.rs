@@ -33,6 +33,7 @@ pub fn buscar_vinetas(imagen: &RgbImage, renglones: &[Vec<Palabra>]) -> Vec<Pala
             confianza: 0.9,
             estilo: None,
             texto_ocr: None,
+            lecturas: vec![],
         })
         .collect()
 }
@@ -97,7 +98,7 @@ mod pruebas {
 
     fn renglon(y: f32) -> Vec<Palabra> {
         let caja = Rect { x: 100.0, y, ancho: 60.0, alto: 20.0 };
-        vec![Palabra { texto: "Pagar".into(), caja, confianza: 1.0, estilo: None, texto_ocr: None }]
+        vec![Palabra { texto: "Pagar".into(), caja, confianza: 1.0, estilo: None, texto_ocr: None, lecturas: vec![] }]
     }
 
     #[test]

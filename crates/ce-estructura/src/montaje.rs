@@ -502,7 +502,7 @@ mod pruebas {
             .map(|t| {
                 let caja = Rect { x, y, ancho: 0.5 * alto * t.chars().count() as f32, alto };
                 x = caja.derecha() + 0.3 * alto;
-                Palabra { texto: t.into(), caja, confianza: 1.0, estilo: None, texto_ocr: None }
+                Palabra { texto: t.into(), caja, confianza: 1.0, estilo: None, texto_ocr: None, lecturas: vec![] }
             })
             .collect()
     }

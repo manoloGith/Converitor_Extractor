@@ -28,6 +28,7 @@
 //! página ya enderezada, como las de [`ce_modelo::Bloque::caja`].
 
 mod alinear;
+mod comprobar;
 mod encaje;
 mod extraer;
 mod formulario;
@@ -38,6 +39,7 @@ mod texto;
 mod tipos;
 
 pub use alinear::Ancla;
+pub use comprobar::{comprobar, comprobar_linea};
 pub use encaje::Encaje;
 pub use extraer::{Estado, Registro, Valor, leer};
 pub use formulario::{Formulario, detectar_formulario, extraer_automatico, extraer_formulario};

@@ -260,6 +260,7 @@ impl Nucleo {
         if perfil.aplicar(doc) {
             ce_estructura::numerar(doc);
         }
+        ce_campos::comprobar(doc);
         let Some(ruta) = &self.config.perfil else { return Ok(()) };
         // El texto digital está bien escrito: sirve de vocabulario para el OCR.
         let digitales = doc.paginas.iter().filter(|p| p.origen == OrigenTexto::Digital);

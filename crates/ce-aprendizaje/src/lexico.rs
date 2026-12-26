@@ -18,6 +18,37 @@ pub fn frecuencia(palabra: &str) -> Option<f32> {
     lexico.get(palabra).map(|&n| f32::from(n) / -100.0)
 }
 
+/// Frecuencia que se da a las palabras del diccionario que no están en el vocabulario.
+const RARA: f32 = -7.2;
+
+/// `true` si la palabra, en minúsculas, está en el diccionario: 660.000 formas, con
+/// conjugaciones y plurales. A diferencia del vocabulario, no tiene faltas de ortografía.
+pub fn en_diccionario(palabra: &str) -> bool {
+    static DICCIONARIO: OnceLock<fst::Set<&[u8]>> = OnceLock::new();
+    let leer = || fst::Set::new(&include_bytes!("../datos/diccionario.fst")[..]).expect("diccionario válido");
+    DICCIONARIO.get_or_init(leer).contains(palabra)
+}
+
+/// `true` si la palabra existe al ponerle una tilde.
+pub fn solo_falta_tilde(palabra: &str) -> bool {
+    palabra.char_indices().any(|(i, c)| {
+        let tilde = match c {
+            'a' => 'á',
+            'e' => 'é',
+            'i' => 'í',
+            'o' => 'ó',
+            'u' => 'ú',
+            _ => return false,
+        };
+        en_diccionario(&format!("{}{tilde}{}", &palabra[..i], &palabra[i + 1..]))
+    })
+}
+
+/// Como [`frecuencia`], pero conoce también las palabras raras del diccionario.
+pub fn uso(palabra: &str) -> Option<f32> {
+    frecuencia(palabra).or_else(|| en_diccionario(palabra).then_some(RARA))
+}
+
 /// `false` si las palabras más comunes del texto son de otro idioma: entonces
 /// corregirlo como si fuera español lo estropearía.
 pub fn parece_espanol<'a>(palabras: impl Iterator<Item = &'a str>) -> bool {
