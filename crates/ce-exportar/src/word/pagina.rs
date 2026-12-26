@@ -118,6 +118,23 @@ impl Maqueta {
         v
     }
 
+    /// Notas al margen: lo poco que va al lado de casi todo el texto de una franja.
+    /// Sin ellas, ese texto no necesita ir en una tabla.
+    pub fn al_margen(&self, indices: &[usize], palabras: &dyn Fn(usize) -> usize) -> Vec<usize> {
+        let mut v = Vec::new();
+        for nodo in self.cortar(indices) {
+            let Nodo::Columnas(columnas) = nodo else { continue };
+            let cuenta = |c: &Vec<usize>| c.iter().map(|&i| palabras(i)).sum::<usize>();
+            let total: usize = columnas.iter().map(cuenta).sum();
+            let Some(mayor) = columnas.iter().max_by_key(|c| cuenta(c)) else { continue };
+            if total > 30 && cuenta(mayor) * 10 > total * 8 {
+                v.extend(columnas.iter().filter(|c| *c != mayor).flatten());
+                v.extend(self.al_margen(mayor, palabras));
+            }
+        }
+        v
+    }
+
     /// Bordes de cada columna dentro de la región.
     fn regiones(&self, columnas: &[Vec<usize>], region: Region) -> Vec<Region> {
         let izquierda = |c: &Vec<usize>| c.iter().map(|&i| self.cajas[i].x).fold(f32::MAX, f32::min);
@@ -394,10 +411,12 @@ impl Creador<'_> {
             if primera { (h.primera.as_str(), "nextPage", h.numero.as_str()) } else { ("", "continuous", "") };
         let orientacion = if p.ancho > p.alto { " w:orient=\"landscape\"" } else { "" };
         let derecha = p.ancho - h.region.x - h.region.ancho;
+        // Con márgenes negativos, un encabezado o un pie que crezca no empuja el texto.
+        let (arriba, abajo) = (-vigesimas(h.arriba).max(1), -vigesimas(h.abajo).max(1));
         format!(
             "<w:sectPr>{referencias}<w:type w:val=\"{clase}\"/><w:pgSz w:w=\"{}\" w:h=\"{}\"{orientacion}/>\
-             <w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"{}\" w:footer=\"{}\" w:gutter=\"0\"/>{numero}{columnas}</w:sectPr>",
-            vigesimas(p.ancho), vigesimas(p.alto), vigesimas(h.arriba), vigesimas(derecha), vigesimas(h.abajo),
+             <w:pgMar w:top=\"{arriba}\" w:right=\"{}\" w:bottom=\"{abajo}\" w:left=\"{}\" w:header=\"{}\" w:footer=\"{}\" w:gutter=\"0\"/>{numero}{columnas}</w:sectPr>",
+            vigesimas(p.ancho), vigesimas(p.alto), vigesimas(derecha),
             vigesimas(h.region.x), vigesimas(h.encabezado), vigesimas(h.pie)
         )
     }
@@ -464,7 +483,7 @@ impl Creador<'_> {
                         *cursor = cursor.max(propio);
                     }
                     let anchos: Vec<f32> = regiones.iter().map(|r| r.ancho).collect();
-                    s += &(tabla::inicio(&anchos, 0.0) + &tabla::fila(*cursor - inicio, &celdas) + "</w:tbl>");
+                    s += &(tabla::inicio(&anchos, 0.0) + &tabla::fila(*cursor - inicio, false, &celdas) + "</w:tbl>");
                 }
             }
         }

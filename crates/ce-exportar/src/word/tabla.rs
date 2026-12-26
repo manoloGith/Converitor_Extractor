@@ -6,6 +6,9 @@ use super::xml::{hueco, vigesimas};
 use crate::aspecto::PaginaVista;
 use ce_modelo::{Celda, Tabla};
 
+/// Lo que el borde le quita de altura a una celda. Sin contarlo, cada fila crece.
+const GROSOR: f32 = 0.75;
+
 /// Principio de una tabla de medidas fijas.
 pub fn inicio(anchos: &[f32], sangria: f32) -> String {
     let total: i32 = anchos.iter().map(|a| vigesimas(*a)).sum();
@@ -20,8 +23,10 @@ pub fn inicio(anchos: &[f32], sangria: f32) -> String {
     s + "</w:tblGrid>"
 }
 
-pub fn fila(alto: f32, celdas: &str) -> String {
-    format!("<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val=\"{}\" w:hRule=\"atLeast\"/></w:trPr>{celdas}</w:tr>", vigesimas(alto).max(1))
+/// `entera` impide que la fila siga en otra página.
+pub fn fila(alto: f32, entera: bool, celdas: &str) -> String {
+    let entera = if entera { "<w:cantSplit/>" } else { "" };
+    format!("<w:tr><w:trPr>{entera}<w:trHeight w:val=\"{}\" w:hRule=\"atLeast\"/></w:trPr>{celdas}</w:tr>", vigesimas(alto).max(1))
 }
 
 /// Una celda. Word exige que acabe en un párrafo.
@@ -85,14 +90,14 @@ impl Creador<'_> {
                 celdas += &celda(ancho, &propiedades, &contenido);
                 k = fin;
             }
-            s += &fila(if escala.is_some() { 0.0 } else { t.altos.get(f as usize).copied().unwrap_or(12.0) }, &celdas);
+            s += &fila(if escala.is_some() { 0.0 } else { t.altos.get(f as usize).copied().unwrap_or(12.0) }, true, &celdas);
         }
         s + "</w:tbl>"
     }
 
     fn contenido_fijo(&mut self, v: &PaginaVista, c: &Celda) -> String {
         let region = Region { x: c.caja.x, ancho: c.caja.ancho };
-        let formato = Formato { alineacion: c.alineacion, suelo: Some(c.caja.abajo()), ..Default::default() };
+        let formato = Formato { alineacion: c.alineacion, suelo: Some(c.caja.abajo() - GROSOR), ..Default::default() };
         let mut cursor = c.caja.y;
         self.renglones(v, &c.lineas, &formato, region, &mut cursor)
     }
