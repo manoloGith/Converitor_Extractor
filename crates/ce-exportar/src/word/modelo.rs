@@ -18,8 +18,9 @@ static ARBOLES: LazyLock<Vec<Vec<Nodo>>> =
 
 /// Tras un comentario y los nombres de los rasgos, un árbol por párrafo y un nodo por línea.
 fn leer(texto: &str) -> Option<Vec<Vec<Nodo>>> {
-    let (cabecera, arboles) = texto.split_once('\n')?.1.split_once('\n')?;
-    if !cabecera.split_whitespace().eq(RASGOS) {
+    // Por líneas, porque en Windows Git puede cambiar los finales de línea.
+    let mut lineas = texto.lines().skip(1);
+    if !lineas.next()?.split_whitespace().eq(RASGOS) {
         return None;
     }
     let nodo = |linea: &str| {
@@ -35,7 +36,8 @@ fn leer(texto: &str) -> Option<Vec<Vec<Nodo>>> {
             _ => return None,
         })
     };
-    arboles.trim().split("\n\n").map(|a| a.lines().map(nodo).collect()).collect()
+    let lineas: Vec<&str> = lineas.collect();
+    lineas.split(|l| l.is_empty()).filter(|a| !a.is_empty()).map(|a| a.iter().map(|l| nodo(l)).collect()).collect()
 }
 
 /// Parecido con el original, comparado con el de la página toda en cuadros de texto.
@@ -56,6 +58,14 @@ pub fn parecido(rasgos: &[f32; RASGOS.len()]) -> f32 {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn se_lee_igual_con_finales_de_linea_de_windows() {
+        let unix = include_str!("modelo.txt").replace("\r\n", "\n");
+        let nodos = |texto: &str| leer(texto).map(|a| a.iter().map(Vec::len).collect::<Vec<_>>());
+        assert!(nodos(&unix).is_some_and(|n| n.len() > 1));
+        assert_eq!(nodos(&unix), nodos(&unix.replace('\n', "\r\n")));
+    }
 
     #[test]
     fn el_modelo_se_lee_y_los_nodos_avanzan() {
