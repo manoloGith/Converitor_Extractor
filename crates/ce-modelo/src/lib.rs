@@ -38,7 +38,7 @@ pub struct Pagina {
     pub columnas: u32,
     /// Bloques en orden de lectura.
     pub bloques: Vec<Bloque>,
-    /// Casillas, huecos y campos para rellenar.
+    /// Casillas, huecos y campos para rellenar, y firmas.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub controles: Vec<Control>,
     /// Motivo por el que la página no se pudo analizar.
@@ -77,6 +77,8 @@ pub enum TipoControl {
     Opcion,
     /// Línea o recuadro impreso donde se escribe.
     Hueco,
+    /// Firma hecha a mano, o su imagen. Se sabe que está, no de quién es.
+    Firma,
 }
 
 /// De dónde sale el texto de una página.

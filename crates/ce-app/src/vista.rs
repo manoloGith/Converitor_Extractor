@@ -2,7 +2,7 @@
 
 use crate::{BloqueVista, CeldaVista, Marco};
 use ce_edicion::{Sitio, es_dudosa, texto_editable};
-use ce_modelo::{Alineacion, Bloque, Linea, Pagina, Palabra, Rect, TipoBloque, Tramo, tramos_parrafo};
+use ce_modelo::{Alineacion, Bloque, Linea, Pagina, Palabra, Rect, TipoBloque, TipoControl, Tramo, tramos_parrafo};
 use slint::{Image, ModelRc, Rgb8Pixel, SharedPixelBuffer, StyledText, VecModel};
 
 /// Mismo orden que `Estilo.tipos` en la interfaz.
@@ -26,6 +26,8 @@ pub const NOMBRES: [&str; 12] = [
 ];
 /// Color de los recuadros de campos, en `Estilo.color`.
 pub const TIPO_CAMPO: i32 = 100;
+/// El de las firmas.
+const FIRMA: i32 = 101;
 
 pub fn numero_de_tipo(t: TipoBloque) -> i32 {
     TIPOS.iter().position(|x| *x == t).unwrap_or(1) as i32
@@ -63,6 +65,12 @@ pub fn marcos(p: &Pagina, elegido: Option<&str>) -> Vec<Marco> {
 pub fn dudas(p: &Pagina) -> Vec<Marco> {
     let con_texto = p.bloques.iter().filter(|b| b.tipo != TipoBloque::Imagen);
     con_texto.flat_map(Bloque::palabras).filter(|w| es_dudosa(w)).map(|w| marco("", &w.caja, 0, "", false)).collect()
+}
+
+/// Firmas encontradas en la página.
+pub fn firmas(p: &Pagina) -> Vec<Marco> {
+    let firmas = p.controles.iter().filter(|c| c.tipo == TipoControl::Firma);
+    firmas.map(|c| marco("", &c.caja, FIRMA, "Firma", false)).collect()
 }
 
 /// Escapa los signos que en Markdown tienen significado.

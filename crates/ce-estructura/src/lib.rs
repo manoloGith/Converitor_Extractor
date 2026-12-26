@@ -7,6 +7,7 @@
 pub mod imagen;
 mod controles;
 mod documento;
+pub mod firmas;
 mod lineas;
 mod montaje;
 mod orden;

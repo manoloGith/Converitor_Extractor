@@ -5,7 +5,7 @@
 //! recuadros para escribir, las celdas y los textos del tipo «Nombre:».
 
 use crate::extraer::dentro;
-use crate::plantilla::{etiqueta_de_casilla, nombre_de, tipo_de};
+use crate::plantilla::{etiqueta_de_casilla, firma_en, nombre_de, tipo_de};
 use crate::texto::{Ficha, clave, fichas, mismo_renglon, renglones};
 use crate::{Campo, Plantilla, Registro, TipoCampo, elegir, leer, sugerir};
 use ce_modelo::{Bloque, Celda, Control, Documento, Pagina, Rect, Tabla, TipoBloque, TipoControl};
@@ -38,6 +38,7 @@ pub fn detectar_formulario(doc: &Documento) -> Formulario {
                 de_pagina.push(c);
             }
         }
+        firmas(p, &mut de_pagina);
         de_pagina.sort_by(|a, b| a.zona.centro().1.total_cmp(&b.zona.centro().1));
         // Los de un mismo renglón, de izquierda a derecha.
         let mut i = 0;
@@ -51,6 +52,27 @@ pub fn detectar_formulario(doc: &Documento) -> Formulario {
     }
     sin_repetir(&mut campos);
     Formulario { campos, seguro: puntos >= 4 }
+}
+
+/// Une cada firma a su «Firma:» y añade las que no tienen ninguno al lado.
+fn firmas(p: &Pagina, campos: &mut Vec<Campo>) {
+    let mut sueltas: Vec<&Control> = p.controles.iter().filter(|c| c.tipo == TipoControl::Firma).collect();
+    let de_firma = |c: &&mut Campo| c.tipo == TipoCampo::Firma;
+    for campo in campos.iter_mut().filter(de_firma) {
+        if let Some(suya) = firma_en(p, &campo.zona) {
+            sueltas.retain(|c| c.caja != suya.caja);
+        }
+    }
+    for campo in campos.iter_mut().filter(de_firma).filter(|c| firma_en(p, &c.zona).is_none()) {
+        // «Firma:» con el sitio para firmar debajo o encima.
+        let cerca = campo.zona.ampliar(35.0);
+        let distancia = |c: &Control| (c.caja.centro().0 - campo.zona.x).hypot(c.caja.centro().1 - campo.zona.centro().1);
+        let suya = (0..sueltas.len()).filter(|&i| cerca.interseccion(&sueltas[i].caja) > 0.0).min_by(|&a, &b| distancia(sueltas[a]).total_cmp(&distancia(sueltas[b])));
+        if let Some(i) = suya {
+            campo.zona = sueltas.remove(i).caja.ampliar(4.0);
+        }
+    }
+    campos.extend(sueltas.into_iter().map(|c| Campo::nuevo("Firma", TipoCampo::Firma, p.numero, c.caja.ampliar(4.0))));
 }
 
 /// Saca los datos de un formulario sin plantilla. `None` si no lo parece.
@@ -93,7 +115,7 @@ fn sin_repetir(campos: &mut [Campo]) {
 /// Crea un campo de texto con su etiqueta y el tipo que corresponda.
 fn de_texto(doc: &Documento, pagina: u32, zona: Rect) -> Campo {
     let mut campo = sugerir(doc, pagina, zona);
-    if matches!(campo.tipo, TipoCampo::Casilla | TipoCampo::Tabla) {
+    if matches!(campo.tipo, TipoCampo::Casilla | TipoCampo::Tabla | TipoCampo::Firma) {
         campo.tipo = TipoCampo::Texto;
     }
     let texto = leer(doc, &campo).texto;
@@ -105,6 +127,11 @@ fn de_texto(doc: &Documento, pagina: u32, zona: Rect) -> Campo {
 fn por_la_etiqueta(campo: &mut Campo, texto: &str) {
     let nombre = clave(&campo.nombre);
     let con = |v: &[&str]| v.iter().any(|t| nombre.contains(t));
+    // «Firma» y «Firma del solicitante», no «Lugar, fecha y firma» ni «Nombre del firmante».
+    if nombre.starts_with("firma") && !nombre.starts_with("firmante") && !con(&["fecha"]) && campo.zona.alto > 6.0 {
+        campo.tipo = TipoCampo::Firma;
+        return;
+    }
     // «Fecha: __ / __ / ____» tiene un hueco para cada parte.
     let tipo = if con(&["fecha"]) && campo.zona.ancho > 45.0 {
         TipoCampo::Fecha
@@ -180,7 +207,7 @@ fn de_casilla(p: &Pagina, fichas: &[Ficha], caja: Rect) -> Campo {
 /// Texto con el que empieza el renglón de unas casillas, o el de encima.
 fn pregunta(p: &Pagina, fichas: &[Ficha], caja: &Rect, etiqueta: Option<&Rect>) -> Option<String> {
     let de_opcion = |f: &Ficha| {
-        ["si", "no", "x", ""].contains(&f.clave.as_str()) || etiqueta.is_some_and(|e| dentro(&f.caja, e)) || p.controles.iter().any(|c| c.caja.contiene(f.caja.centro()))
+        ["si", "no", "x", ""].contains(&f.clave.as_str()) || etiqueta.is_some_and(|e| dentro(&f.caja, e)) || p.controles.iter().any(|c| c.tipo != TipoControl::Firma && c.caja.contiene(f.caja.centro()))
     };
     let filas = renglones(fichas);
     let frase = |v: Vec<&Ficha>| -> Option<String> {
@@ -196,7 +223,7 @@ fn pregunta(p: &Pagina, fichas: &[Ficha], caja: &Rect, etiqueta: Option<&Rect>) 
         let texto = nombre_de(&texto.join(" "));
         (texto.chars().filter(|c| c.is_alphabetic()).count() >= 3).then_some(texto)
     };
-    let primera = p.controles.iter().filter(|c| mismo_renglon(&c.caja, caja)).map(|c| c.caja.x).fold(caja.x, f32::min);
+    let primera = p.controles.iter().filter(|c| c.tipo != TipoControl::Firma && mismo_renglon(&c.caja, caja)).map(|c| c.caja.x).fold(caja.x, f32::min);
     let fila = filas.iter().find(|r| r.iter().any(|f| mismo_renglon(&f.caja, caja)));
     let antes = fila.and_then(|r| frase(r.iter().copied().filter(|f| f.caja.derecha() < primera.max(caja.x) && !de_opcion(f)).collect()));
     antes.or_else(|| {
@@ -221,6 +248,8 @@ fn impresos(doc: &Documento, p: &Pagina, fichas: &[Ficha]) -> Vec<(Campo, usize)
                     salida.push((campo, 2));
                 }
             }
+            // Van aparte, en `firmas`.
+            TipoControl::Firma => {}
             TipoControl::Hueco | TipoControl::Texto => {
                 let campo = de_texto(doc, p.numero, c.caja);
                 // Un título enmarcado no es un hueco.
@@ -256,7 +285,7 @@ fn de_letras(p: &Pagina, fichas: &[Ficha]) -> Vec<(Campo, usize)> {
     let campo = |f: &Vec<&Control>| {
         let zona = Rect::envolver(f.iter().map(|c| &c.caja))?.ampliar(1.0);
         // El número o la pregunta va delante, hasta las opciones de la pregunta anterior.
-        let anterior = p.controles.iter().filter(|c| mismo_renglon(&c.caja, &zona) && c.caja.derecha() < zona.x).map(|c| c.caja.derecha()).fold(0.0, f32::max);
+        let anterior = p.controles.iter().filter(|c| c.tipo != TipoControl::Firma && c.caja.solape_y(&zona) > 0.2 * zona.alto && c.caja.derecha() < zona.x).map(|c| c.caja.derecha()).fold(0.0, f32::max);
         let mut delante: Vec<&Ficha> =
             fichas.iter().filter(|f| mismo_renglon(&f.caja, &zona) && f.caja.x > anterior && f.caja.derecha() < zona.x + 2.0).collect();
         delante.sort_by(|a, b| a.caja.x.total_cmp(&b.caja.x));
@@ -343,6 +372,9 @@ fn con_nombre(campo: Campo, etiqueta: &str) -> Campo {
     Campo { nombre: nombre_de(&etiqueta.replace('\n', " ")), ..campo }
 }
 
+/// Espacio, en puntos, entre una etiqueta y otra columna del documento.
+const OTRA_COLUMNA: f32 = 90.0;
+
 /// Posiciones `(desde, hasta)` de las etiquetas con dos puntos de un renglón.
 fn etiquetas_en(fichas: &[Ficha]) -> Vec<(usize, usize)> {
     let mut salida: Vec<(usize, usize)> = Vec::new();
@@ -356,7 +388,9 @@ fn etiquetas_en(fichas: &[Ficha]) -> Vec<(usize, usize)> {
             fichas[j + 1].caja.x - fichas[j].caja.derecha() > 1.1 * fichas[j].caja.alto || !mismo_renglon(&fichas[j].caja, &fichas[j + 1].caja)
         });
         // «Ana Gil DNI:»: sin hueco no se sabe dónde acaba el dato anterior.
-        let desde = corte.map_or(if limite == 0 { 0 } else { i }, |j| j + 1);
+        // Lejos de la etiqueta anterior empieza otra columna: «Firma del cliente:      Firma del vendedor:».
+        let columna = limite == 0 || fichas[limite].caja.x - fichas[limite - 1].caja.derecha() > OTRA_COLUMNA;
+        let desde = corte.map_or(if columna { limite } else { i }, |j| j + 1);
         let texto = fichas[desde..=i].iter().map(|f| f.texto.as_str()).collect::<Vec<_>>().join(" ");
         if es_etiqueta(&texto) && i - desde < 6 {
             salida.push((desde, i));
@@ -374,7 +408,7 @@ fn por_renglones(doc: &Documento, pagina: u32, fichas: &[Ficha], derecha: f32) -
         for (n, &(desde, hasta)) in etiquetas.iter().enumerate() {
             let fin = etiquetas.get(n + 1).map_or(r.len(), |e| e.0);
             // Tras un salto grande empieza otra columna del documento.
-            let salto = |j: &usize| r[*j].caja.x - r[*j - 1].caja.derecha() > if *j == hasta + 1 { 90.0 } else { 3.0 * r[*j].caja.alto };
+            let salto = |j: &usize| r[*j].caja.x - r[*j - 1].caja.derecha() > if *j == hasta + 1 { OTRA_COLUMNA } else { 3.0 * r[*j].caja.alto };
             let fin = (hasta + 1..fin).find(salto).unwrap_or(fin);
             let e = Rect::envolver(r[desde..=hasta].iter().map(|f| &f.caja)).unwrap_or_default();
             let datos = Rect::envolver(r[hasta + 1..fin].iter().map(|f| &f.caja));

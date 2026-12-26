@@ -18,6 +18,7 @@ mod vinetas;
 
 use ce_aprendizaje::Perfil;
 use ce_campos::{Plantilla, Registro};
+use ce_estructura::firmas::buscar_firmas;
 use ce_estructura::imagen::{buscar_casillas, buscar_segmentos, enderezar, estimar_inclinacion};
 use ce_estructura::{DetectorDocLayout, DetectorZonas, EntradaPagina, SinDetector, Zona, bloque_en_zona, completar_controles, montar};
 use ce_modelo::{Bloque, Control, Documento, Enderezado, OrigenTexto, Pagina, Palabra, Rect, TipoBloque, VERSION_FORMATO};
@@ -403,6 +404,8 @@ impl Nucleo {
         };
         let segmentos: Vec<_> =
             buscar_segmentos(&imagen, escala * 72.0).into_iter().map(|s| s.escalar(a_puntos)).collect();
+        // En una página digital, una firma solo puede venir en una imagen.
+        let con_firmas = if digital { imagenes.clone() } else { vec![Rect { x: 0.0, y: 0.0, ancho, alto }] };
         let montada = montar(EntradaPagina { ancho, alto, palabras, zonas, segmentos: segmentos.clone(), imagenes });
         let mut bloques = montada.bloques;
         for c in &mut controles {
@@ -410,6 +413,10 @@ impl Nucleo {
         }
         let casillas = buscar_casillas(&imagen, escala * 72.0).into_iter().map(|c| Control { caja: c.caja.escalar(a_puntos), ..c });
         completar_controles(&mut controles, casillas, &segmentos, &bloques, ancho);
+        if !con_firmas.is_empty() && !bloques.is_empty() {
+            let firmas = buscar_firmas(&imagen, escala, &bloques, &segmentos);
+            controles.extend(firmas.into_iter().filter(|f| con_firmas.iter().any(|i| f.caja.dentro_de(i) > 0.7)));
+        }
         if let Some(carpeta) = &op.carpeta_imagenes {
             let recortables =
                 bloques.iter_mut().filter(|b| matches!(b.tipo, TipoBloque::Imagen | TipoBloque::Sello));

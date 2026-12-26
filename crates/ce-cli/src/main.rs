@@ -5,7 +5,7 @@ mod exportar;
 mod preparar;
 
 use ce_aprendizaje::Perfil;
-use ce_modelo::{Documento, TipoBloque};
+use ce_modelo::{Documento, TipoBloque, TipoControl};
 use ce_nucleo::{Config, Consumo, Nucleo, Opciones, rutas};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
@@ -183,10 +183,11 @@ fn resumir(doc: &Documento) {
             continue;
         }
         let cuenta = |t: TipoBloque| p.bloques.iter().filter(|b| b.tipo == t).count();
+        let firmas = p.controles.iter().filter(|c| c.tipo == TipoControl::Firma).count();
         println!(
-            "Página {}: texto {:?}, {} bloques, {} títulos, {} tablas, {} imágenes, {} columnas",
+            "Página {}: texto {:?}, {} bloques, {} títulos, {} tablas, {} imágenes, {} firmas, {} columnas",
             p.numero, p.origen, p.bloques.len(), cuenta(TipoBloque::Titulo), cuenta(TipoBloque::Tabla),
-            cuenta(TipoBloque::Imagen), p.columnas
+            cuenta(TipoBloque::Imagen), firmas, p.columnas
         );
     }
 }

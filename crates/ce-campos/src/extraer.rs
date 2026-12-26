@@ -1,7 +1,7 @@
 //! Aplica una plantilla a un documento y lee cada campo.
 
 use crate::alinear::{Ajuste, Movimiento, ajustar, claves};
-use crate::plantilla::{PARECIDO_MINIMO, casilla_en, etiqueta_de_casilla, nombre_de, renglon_debajo, siguiente};
+use crate::plantilla::{PARECIDO_MINIMO, casilla_en, etiqueta_de_casilla, firma_en, nombre_de, renglon_debajo, siguiente};
 use crate::texto::{Ficha, buscar_frase, fichas, fichas_de, mismo_renglon, renglones, se_parecen, unir};
 use crate::{Campo, Plantilla, TipoCampo};
 use ce_modelo::{Bloque, Control, Documento, Linea, OrigenTexto, Pagina, Rect, TipoControl};
@@ -72,6 +72,9 @@ impl Registro {
 
 /// Confianza por debajo de la cual se vuelve a leer y se pide revisar.
 const CONFIANZA_MINIMA: f32 = 0.85;
+
+/// Por debajo, una firma se confunde a veces con un sello o un dibujo.
+const FIRMA_CLARA: f32 = 0.7;
 
 /// Función que vuelve a leer con más detalle una zona de la página.
 type Relector<'a> = dyn FnMut(&Pagina, Rect) -> Option<Vec<Linea>> + 'a;
@@ -212,6 +215,30 @@ fn leer_casilla(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Valor {
     valor
 }
 
+/// Dice si hay una firma en el recuadro.
+fn leer_firma(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Valor {
+    let si_o_no = |texto: &str, confianza, caja, motivo: Option<&str>| Valor {
+        texto: texto.into(),
+        valor: texto.into(),
+        confianza,
+        estado: if motivo.is_some() { Estado::Dudoso } else { Estado::Correcto },
+        motivo: motivo.map(Into::into),
+        ..vacio(campo, pagina.numero, caja, "")
+    };
+    if let Some(c) = firma_en(pagina, &campo.zona) {
+        return si_o_no("Sí", c.confianza, c.caja, (c.confianza < FIRMA_CLARA).then_some("no es seguro que sea una firma"));
+    }
+    let garabato = fichas.iter().any(|f| dentro(&f.caja, &campo.zona) && f.confianza < CONFIANZA_MINIMA);
+    let motivo = if garabato {
+        Some("hay algo escrito, pero no parece una firma")
+    } else if campo.obligatorio {
+        Some("falta la firma")
+    } else {
+        None
+    };
+    si_o_no("No", if garabato { 0.5 } else { CONFIANZA_MINIMA }, campo.zona, motivo)
+}
+
 /// Lee un campo cuya zona y etiqueta ya están colocadas en esta página.
 pub(crate) fn leer_en(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Valor {
     if let Some(valor) = leer_control(pagina, fichas, campo) {
@@ -219,6 +246,9 @@ pub(crate) fn leer_en(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Valor
     }
     if campo.tipo == TipoCampo::Casilla {
         return leer_casilla(pagina, fichas, campo);
+    }
+    if campo.tipo == TipoCampo::Firma {
+        return leer_firma(pagina, fichas, campo);
     }
     if campo.tipo == TipoCampo::Tabla {
         return leer_tabla(pagina, fichas, campo);
@@ -557,7 +587,7 @@ impl Plantilla {
                     return vacio(campo, campo.pagina, campo.zona, "el documento no tiene esa página");
                 };
                 let mut valor = leer_en(s.pareja.pagina, &s.pareja.fichas, &s.campo);
-                let releible = campo.tipo != TipoCampo::Casilla && controles_de(s.pareja.pagina, campo).is_empty();
+                let releible = !matches!(campo.tipo, TipoCampo::Casilla | TipoCampo::Firma) && controles_de(s.pareja.pagina, campo).is_empty();
                 if releible
                     && valor.estado != Estado::Correcto
                     && s.pareja.pagina.error.is_none()

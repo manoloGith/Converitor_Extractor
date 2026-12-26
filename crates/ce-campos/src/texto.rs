@@ -37,7 +37,7 @@ pub(crate) fn fichas(pagina: &Pagina) -> Vec<Ficha> {
 /// siguiente: «XNacimiento». Eso no es texto.
 fn quitar_casillas(pagina: &Pagina, fichas: &mut Vec<Ficha>) {
     let casillas = pagina.controles.iter().filter(|c| matches!(c.tipo, TipoControl::Casilla | TipoControl::Opcion));
-    for c in casillas.map(|c| c.caja) {
+    for (c, redonda) in casillas.map(|c| (c.caja, c.tipo == TipoControl::Opcion)) {
         let Some(i) = fichas.iter().position(|f| mismo_renglon(&f.caja, &c) && f.caja.solape_x(&c) >= 0.5 * c.ancho) else {
             continue;
         };
@@ -66,6 +66,9 @@ fn quitar_casillas(pagina: &Pagina, fichas: &mut Vec<Ficha>) {
         // La equis de la marca, pegada a su texto: «XCambio».
         let sigue = |r: &&str| r.starts_with(char::is_uppercase) || r.chars().count() >= 3;
         let resto = if resto.len() == despues.len() { resto.strip_prefix(['X', 'x']).filter(sigue).unwrap_or(resto) } else { resto };
+        // Un círculo se lee como una «O»: «OMañana», pero no «Otros».
+        let circulo = |r: &&str| redonda && r.starts_with(char::is_uppercase);
+        let resto = resto.strip_prefix(['O', 'o', '0', '○', '©']).filter(circulo).unwrap_or(resto);
         let trozos = [(antes.as_str(), f.caja.x, c.x - 1.0), (resto, c.derecha() + 1.0, f.caja.derecha().max(c.derecha() + 2.0))];
         for (n, (texto, x0, x1)) in trozos.into_iter().filter(|t| !t.0.is_empty()).enumerate() {
             let caja = Rect { x: x0, ancho: (x1 - x0).max(1.0), ..f.caja };

@@ -303,6 +303,43 @@ fn hoja_de_respuestas_y_casillas_redondas() {
 }
 
 #[test]
+fn firmas_puestas_y_sin_poner() {
+    let hoja = |firmada: bool, confianza: f32| {
+        let mut p = pagina(1, &[
+            (50.0, 50.0, "Autorización de recogida"),
+            (50.0, 100.0, "Nombre:"),
+            (92.0, 100.0, "Ana"),
+            (50.0, 300.0, "Firma del solicitante:"),
+            (350.0, 300.0, "Firma del testigo:"),
+        ]);
+        p.controles = vec![
+            control(TipoControl::Hueco, 90.0, 98.0, 250.0, "", "", false),
+            control(TipoControl::Casilla, 50.0, 140.0, 10.0, "", "", true),
+        ];
+        if firmada {
+            let caja = Rect { x: 60.0, y: 320.0, ancho: 110.0, alto: 45.0 };
+            p.controles.push(Control { caja, confianza, ..control(TipoControl::Firma, 0.0, 0.0, 0.0, "", "", true) });
+        }
+        documento("autorizacion.pdf", vec![p])
+    };
+    let firmada = hoja(true, 0.95);
+    let campos: Vec<Campo> = detectar_formulario(&firmada).campos.into_iter().filter(|c| c.tipo == TipoCampo::Firma).collect();
+    let nombres: Vec<_> = campos.iter().map(|c| c.nombre.as_str()).collect();
+    assert_eq!(nombres, ["Firma del testigo", "Firma del solicitante"]);
+
+    let plantilla = Plantilla::crear("Autorización", &firmada, campos);
+    assert_eq!(valores(&plantilla.extraer(&firmada)), ["No", "Sí"]);
+    assert_eq!(valores(&plantilla.extraer(&hoja(false, 1.0))), ["No", "No"]);
+    // Si es dudosa o si hace falta y no está, se avisa.
+    assert_eq!(plantilla.extraer(&hoja(true, 0.55)).campos[1].estado, Estado::Dudoso);
+    let zona = Rect { x: 40.0, y: 310.0, ancho: 150.0, alto: 60.0 };
+    let propuesto = sugerir(&firmada, 1, zona);
+    assert_eq!(propuesto.tipo, TipoCampo::Firma);
+    let falta = leer(&hoja(false, 1.0), &Campo { obligatorio: true, ..propuesto });
+    assert_eq!((falta.valor.as_str(), falta.motivo.as_deref()), ("No", Some("falta la firma")));
+}
+
+#[test]
 fn una_factura_no_es_un_formulario() {
     let (doc, plantilla) = muestra();
     assert!(!detectar_formulario(&doc).seguro);

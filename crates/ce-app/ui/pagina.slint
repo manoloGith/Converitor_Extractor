@@ -97,6 +97,10 @@ export component VisorPagina inherits Rectangle {
                     height: 2px;
                     background: Estilo.duda;
                 }
+                for f in Programa.panel == 0 ? Programa.firmas-pagina : [] : Recuadro {
+                    marco: f;
+                    escala: Programa.escala;
+                }
                 for m in Programa.marcos : Recuadro {
                     marco: m;
                     escala: Programa.escala;

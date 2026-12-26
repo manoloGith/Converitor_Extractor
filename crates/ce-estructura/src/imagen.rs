@@ -32,7 +32,15 @@ pub(crate) struct Tinta {
 }
 
 impl Tinta {
-    fn nueva(gris: &GrayImage) -> Self {
+    pub(crate) fn borrar(&mut self, r: &Rect) {
+        let limite = |v: f32, n: usize| (v.max(0.0) as usize).min(n);
+        let (x0, x1) = (limite(r.x, self.ancho), limite(r.derecha().ceil(), self.ancho));
+        for y in limite(r.y, self.alto)..limite(r.abajo().ceil(), self.alto) {
+            self.datos[y * self.ancho + x0..y * self.ancho + x1].fill(false);
+        }
+    }
+
+    pub(crate) fn nueva(gris: &GrayImage) -> Self {
         let (ancho, alto) = (gris.width() as usize, gris.height() as usize);
         let px = gris.as_raw();
         let mut suma = vec![0u32; (ancho + 1) * (alto + 1)];

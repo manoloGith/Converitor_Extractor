@@ -763,6 +763,7 @@ impl App {
         self.con_ventana(|p| {
             p.set_marcos(modelo(marcos));
             p.set_dudas_pagina(modelo(self.actual().map(vista::dudas).unwrap_or_default()));
+            p.set_firmas_pagina(modelo(self.actual().map(vista::firmas).unwrap_or_default()));
             p.set_pagina_reconocida(self.actual().is_some_and(|p| p.error.is_none()));
             p.set_error_pagina(self.actual().and_then(|p| p.error.as_ref()).map(|e| format!("Esta página no se ha podido reconocer: {e}")).unwrap_or_default().into());
             p.set_algo_reconocido(self.editor.documento().paginas.iter().any(|p| p.error.is_none()));

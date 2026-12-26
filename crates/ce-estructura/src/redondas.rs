@@ -84,7 +84,8 @@ pub(crate) fn buscar_redondas(
         .iter()
         .map(|c| {
             // Dentro puede haber una letra impresa. Lo normal de su grupo es no estar marcado.
-            let mut grupo: Vec<f32> = buenos.iter().filter(|o| c.parecido(o)).map(|o| o.relleno).collect();
+            let igual = |o: &&Circulo| (c.radio - o.radio).abs() <= (0.08 * c.radio).max(1.5);
+            let mut grupo: Vec<f32> = buenos.iter().filter(igual).map(|o| o.relleno).collect();
             grupo.sort_by(f32::total_cmp);
             let vacio = grupo[grupo.len() / 4];
             let limite = if vacio < 0.05 { 0.07 } else { (vacio + 0.3).min(0.75) };
@@ -115,7 +116,7 @@ fn pegado(dibujos: &[(usize, usize, usize, usize)], (x0, y0, x1, y1): (usize, us
             }
         }
     }
-    let (junto, cerca) = ((alto * 3 / 10).max(3), alto * 7 / 10);
+    let (junto, cerca) = ((alto * 24 / 100).max(3), alto * 7 / 10);
     izquierda.min(derecha) <= junto || izquierda.max(derecha) <= cerca
 }
 

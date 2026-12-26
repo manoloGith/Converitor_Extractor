@@ -58,7 +58,9 @@ pub fn completar_controles(
 fn es_letra(c: &Control, p: &Palabra) -> bool {
     let letras = p.texto.chars().filter(|c| c.is_alphanumeric()).count();
     let (x, y) = c.caja.centro();
-    if !p.caja.contiene((x, y)) || letras == 0 || (letras == 1 && p.estilo.is_none()) {
+    // «Ⓐ» en un PDF digital: el círculo es bastante mayor que la letra de dentro.
+    let suelta = letras == 1 && (p.estilo.is_none() || c.caja.alto > 1.25 * p.caja.alto);
+    if !p.caja.contiene((x, y)) || letras == 0 || suelta {
         return false;
     }
     let al_borde = x - p.caja.x < 1.2 * c.caja.ancho || p.caja.derecha() - x < 1.2 * c.caja.ancho;
