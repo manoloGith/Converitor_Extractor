@@ -135,7 +135,7 @@ mod pruebas {
 
     fn bloque(x: f32, y: f32, texto: &str) -> Bloque {
         let caja = Rect { x, y, ancho: 5.0 * texto.chars().count() as f32, alto: 10.0 };
-        let palabra = Palabra { texto: texto.into(), caja, confianza: 1.0, estilo: None, texto_ocr: None };
+        let palabra = Palabra { texto: texto.into(), caja, confianza: 1.0, estilo: None, texto_ocr: None, lecturas: vec![] };
         Bloque {
             id: String::new(),
             tipo: TipoBloque::Parrafo,

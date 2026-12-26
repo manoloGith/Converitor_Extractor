@@ -230,7 +230,7 @@ mod pruebas {
         let raros = "*uno* _dos_ <b>tres</b> 1. # cinco [a](b) \\ `x` & $ ~~z~~ 5€ «ñ» - |";
         let palabras = raros
             .split(' ')
-            .map(|t| Palabra { texto: t.into(), caja: Rect::default(), confianza: 0.5, estilo: None, texto_ocr: None })
+            .map(|t| Palabra { texto: t.into(), caja: Rect::default(), confianza: 0.5, estilo: None, texto_ocr: None, lecturas: vec![] })
             .collect();
         let l = Linea { caja: Rect::default(), palabras };
         let mut md = String::new();

@@ -4,9 +4,10 @@
 //! casi no gasta CPU. Aprende cuatro cosas:
 //!
 //! 1. **Palabras** mal leídas y su corrección.
-//! 2. **Confusiones** de letras (`rn` por `m`), que junto con un vocabulario
+//! 2. **Confusiones** de letras (`rn` por `m`), que junto con un diccionario
 //!    español permiten proponer correcciones de palabras nuevas.
-//! 3. **Cuándo fiarse** de una propuesta: lo decide una neurona ([`juez`]).
+//! 3. **Cuándo fiarse** de una propuesta: lo decide una neurona ([`juez`]), que mira
+//!    qué otras lecturas veía posibles el OCR y qué palabras hay al lado ([`contexto`]).
 //! 4. **Tipos de bloque**: qué aspecto tienen los que se han cambiado.
 //!
 //! El programa trae un aprendizaje [`base`](Perfil::con_base), entrenado con PDF
@@ -17,12 +18,13 @@
 //! anterior en `texto_ocr` o `tipo_detectado`.
 
 mod alinear;
+mod contexto;
 mod juez;
 mod lexico;
 mod tipos;
 
 use alinear::{cambio_de_letras, parejas};
-use ce_modelo::{Bloque, Documento, OrigenTexto, Palabra, TipoBloque};
+use ce_modelo::{Bloque, Documento, Lectura, OrigenTexto, Palabra, TipoBloque};
 use juez::{Juez, Propuesta, Senales};
 pub use lexico::{cortes, sin_sentido};
 use serde::{Deserialize, Serialize};
@@ -31,15 +33,17 @@ use std::sync::OnceLock;
 use std::{fs, io, path::Path};
 use tipos::EjemploTipo;
 
-const VERSION_PERFIL: u32 = 1;
+const VERSION_PERFIL: u32 = 2;
 const MAX_VOCABULARIO: usize = 200_000;
 const MAX_EJEMPLOS: usize = 2_000;
 /// Probabilidad mínima para aplicar una corrección a una palabra nueva.
-const SEGURIDAD: f32 = 0.8;
+const SEGURIDAD: f32 = 0.7;
 /// Cuánto más probable es que esté mal una palabra que no se conoce, a igual lectura.
 const RECELO: f32 = 4.5;
 /// Cuánto cambia el juez con cada corrección del usuario.
-const PASO_USUARIO: f32 = 0.05;
+const PASO_USUARIO: f32 = 0.25;
+/// Veces que cuenta cada confusión de letras que confirma el usuario.
+const PESO_USUARIO: u32 = 5;
 /// Por encima de esta frecuencia (log10) una palabra es demasiado corriente
 /// para cambiarla siempre por haberla corregido una vez.
 const CORRIENTE: f32 = -5.0;
@@ -62,6 +66,9 @@ pub struct Perfil {
     /// Palabras que se sabe que están bien, en minúsculas.
     vocabulario: BTreeMap<String, u32>,
     juez: Juez,
+    /// El que decide cuando no se sabe qué otras lecturas veía el OCR. Solo está en la
+    /// base: lo que enseña el usuario se suma igual a los dos.
+    juez_a_ciegas: Juez,
     tipos: Vec<EjemploTipo>,
     /// Aprendizaje que trae el programa. No se guarda con el del usuario.
     #[serde(skip)]
@@ -74,6 +81,84 @@ pub struct Ejemplo {
     pub leida: String,
     pub correcta: String,
     pub confianza: f32,
+    pub entorno: Entorno,
+}
+
+/// Lo que ayuda a saber si una palabra está bien leída, además de ella misma.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Entorno {
+    /// Otras lecturas que veía posibles el OCR.
+    lecturas: Vec<Lectura>,
+    antes: Option<String>,
+    despues: Option<String>,
+    tildes: Tildes,
+}
+
+/// Si el documento pone las tildes, en logaritmo: negativo es que no. Muchos no las
+/// ponen en las mayúsculas, y hay que dejarlos como están.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Tildes {
+    minusculas: f32,
+    mayusculas: f32,
+}
+
+impl Tildes {
+    fn de<'a>(palabras: impl Iterator<Item = &'a Palabra>) -> Self {
+        // Palabras con tilde y sin la que deberían llevar, en minúsculas y en mayúsculas.
+        let mut cuenta = [[0.5f32; 2]; 2];
+        for p in palabras.filter(|p| p.confianza >= CLARA) {
+            let nucleo = separar_signos(&p.texto).1;
+            if nucleo.chars().count() < 4 || !solo_letras(nucleo) {
+                continue;
+            }
+            let clase = usize::from(!nucleo.chars().any(char::is_lowercase));
+            let minusculas = nucleo.to_lowercase();
+            if juez::sin_tildes(&minusculas) != minusculas {
+                cuenta[clase][0] += 1.0;
+            } else if !lexico::en_diccionario(&minusculas) && lexico::solo_falta_tilde(&minusculas) {
+                cuenta[clase][1] += 1.0;
+            }
+        }
+        let [minusculas, mayusculas] = cuenta.map(|[con, sin]| (con / sin).ln());
+        Self { minusculas, mayusculas }
+    }
+}
+
+impl Entorno {
+    /// El entorno de cada palabra de un texto seguido.
+    fn de(texto: &[&Palabra], i: usize, tildes: Tildes) -> Self {
+        let vecina = |i: Option<usize>| i.and_then(|i| texto.get(i)).map(|p| p.texto.as_str());
+        let p = texto[i];
+        Self {
+            lecturas: p.lecturas.clone(),
+            antes: contexto::antes(vecina(i.checked_sub(1)), &p.texto),
+            despues: contexto::despues(&p.texto, vecina(Some(i + 1))),
+            tildes,
+        }
+    }
+
+    /// Los entornos de las palabras de una página, dada como textos seguidos.
+    pub fn de_pagina(textos: &[Vec<&Palabra>]) -> Vec<Vec<Self>> {
+        let tildes = Tildes::de(textos.iter().flatten().copied());
+        textos.iter().map(|t| (0..t.len()).map(|i| Self::de(t, i, tildes)).collect()).collect()
+    }
+
+    /// Logaritmo de cuánto más probable es `nueva` según el OCR. `None` si no lo dijo.
+    fn ventaja(&self, nueva: &str, confianza: f32) -> Option<f32> {
+        if confianza >= SIN_DUDA {
+            return Some(VENTAJA_MINIMA);
+        }
+        let ultima = self.lecturas.iter().map(|l| l.ventaja).reduce(f32::min)?;
+        let suya = self.lecturas.iter().filter(|l| separar_signos(&l.texto).1 == nueva).map(|l| l.ventaja).reduce(f32::max);
+        // Si no está entre las que dio, es menos probable que todas ellas.
+        Some(suya.unwrap_or(ultima.min(0.0) - 2.0).max(VENTAJA_MINIMA))
+    }
+
+    fn encaje(&self, palabra: &str) -> f32 {
+        let palabra = palabra.to_lowercase();
+        let antes = self.antes.as_ref().map_or(0.0, |a| contexto::afinidad(a, &palabra));
+        antes + self.despues.as_ref().map_or(0.0, |d| contexto::afinidad(&palabra, d))
+    }
 }
 
 /// Lo que ha aportado una corrección.
@@ -82,6 +167,13 @@ pub struct Aprendido {
     pub palabras: usize,
     pub tipos: usize,
 }
+
+/// Con esta confianza el OCR no da otras lecturas, porque no tiene dudas.
+const SIN_DUDA: f32 = 0.9995;
+/// Confianza a partir de la cual una palabra sirve para saber cómo escribe el documento.
+const CLARA: f32 = 0.99;
+/// Ventaja, en logaritmo, que se da a lo que el OCR no ve posible.
+const VENTAJA_MINIMA: f32 = -12.0;
 
 /// Una corrección posible, con las letras que cambia y sus señales para el juez.
 struct Candidata {
@@ -122,8 +214,31 @@ fn separar_signos(t: &str) -> (&str, &str, &str) {
     (&t[..i], nucleo, &t[i + nucleo.len()..])
 }
 
+/// «art1culo»: una palabra en la que se ha colado una cifra, y no un código.
+fn cifra_colada(t: &str) -> bool {
+    let cifras = t.chars().filter(char::is_ascii_digit).count();
+    cifras == 1 && t.chars().count() >= 4 && t.chars().all(|c| c.is_alphabetic() || c.is_ascii_digit())
+}
+
+/// Indica si `nueva` es `leida` sin su primera o su última letra, y esa letra sobra de verdad.
+///
+/// Solo sobran las que se leen de una mancha o de una raya, y las repetidas. En los demás
+/// casos es una palabra cortada, o dos pegadas: «derechosy», «TÍTULOI».
+fn pierde_un_extremo(leida: &str, nueva: &str) -> bool {
+    let raya = |c: char| matches!(c, 'l' | 'I' | 'i');
+    let mut letras = leida.chars();
+    if let Some(primera) = letras.next()
+        && letras.as_str() == nueva
+    {
+        return !raya(primera) && !nueva.starts_with(primera);
+    }
+    let mut letras = leida.chars();
+    letras.next_back().is_some_and(|ultima| letras.as_str() == nueva && !nueva.ends_with(ultima))
+}
+
 fn solo_letras(t: &str) -> bool {
-    !t.is_empty() && t.chars().all(|c| c.is_alphabetic() || c == '-')
+    // «Nº» y «1ª» no son palabras, aunque para Unicode sean letras.
+    !t.is_empty() && t.chars().all(|c| (c.is_alphabetic() && !matches!(c, 'º' | 'ª')) || c == '-')
 }
 
 impl Perfil {
@@ -138,13 +253,14 @@ impl Perfil {
     pub fn cargar(ruta: impl AsRef<Path>) -> io::Result<Self> {
         match fs::read_to_string(ruta) {
             Ok(json) => {
-                let perfil: Self = serde_json::from_str(&json)?;
+                let mut perfil: Self = serde_json::from_str(&json)?;
                 if perfil.version > VERSION_PERFIL {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         "el perfil de aprendizaje es de una versión más nueva del programa",
                     ));
                 }
+                perfil.juez.descartar_si_es_antiguo();
                 Ok(Self { base: Self::con_base().base, ..perfil })
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::con_base()),
@@ -210,10 +326,9 @@ impl Perfil {
         if leida.is_empty() || !solo_letras(correcta) {
             return false;
         }
-        for c in self.candidatas(leida, confianza) {
-            let acierta = c.nueva == correcta;
-            self.juez.ajustar(self.base.map(|b| &b.juez), &c.senales, acierta, PASO_USUARIO);
-        }
+        let candidatas = self.candidatas(leida, confianza, &Entorno::default());
+        let (senales, buena) = respuesta(&candidatas, correcta);
+        self.juez.ajustar(self.base.map(|b| &b.juez_a_ciegas), &senales, buena, PASO_USUARIO);
         self.votar(leida, correcta);
         if leida != correcta || self.palabras.contains_key(leida) {
             *self.palabras.entry(leida.into()).or_default().entry(correcta.into()).or_default() += 1;
@@ -239,7 +354,7 @@ impl Perfil {
             let minusculas = c.nueva.to_lowercase();
             juez::frecuencia(&minusculas, self.vocabulario.get(&minusculas).copied().unwrap_or(0))
         };
-        let mejor = self.candidatas(leida, 0.0).into_iter().max_by(|a, b| uso(a).total_cmp(&uso(b)))?;
+        let mejor = self.candidatas(leida, 0.0, &Entorno::default()).into_iter().max_by(|a, b| uso(a).total_cmp(&uso(b)))?;
         (mejor.nueva != correcta).then_some(mejor.letras)
     }
 
@@ -247,10 +362,10 @@ impl Perfil {
     ///
     /// Es para preparar el aprendizaje base; no guarda ninguna de las palabras.
     pub fn entrenar(&mut self, ejemplos: &[Ejemplo]) {
-        let limpios: Vec<(&str, &str, f32)> = ejemplos
+        let limpios: Vec<(&str, &str, &Ejemplo)> = ejemplos
             .iter()
-            .map(|e| (separar_signos(&e.leida).1, separar_signos(&e.correcta).1, e.confianza))
-            .filter(|(leida, correcta, _)| solo_letras(leida) && solo_letras(correcta))
+            .map(|e| (separar_signos(&e.leida).1, separar_signos(&e.correcta).1, e))
+            .filter(|(_, correcta, _)| solo_letras(correcta))
             .collect();
         // Primero solo las confusiones ciertas: las falsas dependen de conocerlas todas.
         for (leida, correcta, _) in &limpios {
@@ -258,31 +373,26 @@ impl Perfil {
                 self.confusiones.entry(a).or_default().entry(b).or_default().0 += 1;
             }
         }
+        // Las que se han visto una sola vez son casi siempre casualidad.
+        self.confusiones.values_mut().for_each(|d| d.retain(|_, v| v.0 > 1));
+        self.confusiones.retain(|_, d| !d.is_empty());
         let falsas: Vec<_> = limpios.iter().filter_map(|(l, c, _)| self.tentacion(l, c)).collect();
         for (a, b) in falsas {
-            self.confusiones.entry(a).or_default().entry(b).or_default().1 += 1;
-        }
-        let casos: Vec<(Senales, bool)> = limpios
-            .iter()
-            .flat_map(|(l, c, conf)| self.candidatas_sin_contarse(l, c, *conf))
-            .collect();
-        for vuelta in 0..400 {
-            let paso = 0.1 / (1.0 + vuelta as f32 / 40.0);
-            for (senales, acierta) in &casos {
-                self.juez.ajustar(None, senales, *acierta, paso);
+            if let Some(v) = self.confusiones.get_mut(&a).and_then(|d| d.get_mut(&b)) {
+                v.1 += 1;
             }
-            self.juez.moderar(0.002);
         }
-    }
-
-    /// Señales de cada propuesta, quitando el voto que dio la propia palabra.
-    fn candidatas_sin_contarse(&self, leida: &str, correcta: &str, confianza: f32) -> Vec<(Senales, bool)> {
-        self.propuestas(leida, confianza, |nueva, v| {
-            if nueva == correcta { Votos(v.0.saturating_sub(1), v.1) } else { Votos(v.0, v.1.saturating_sub(1)) }
-        })
-        .into_iter()
-        .map(|c| (c.senales, c.nueva == correcta))
-        .collect()
+        // Lo que corrige el usuario llega sin las demás lecturas del OCR: hace falta otro
+        // juez que sepa decidir sin ellas.
+        let casos = |entorno: fn(&Ejemplo) -> Entorno| -> Vec<(Vec<Senales>, Option<usize>)> {
+            // Las que no traen las lecturas del OCR solo sirven para las confusiones.
+            let leidas = limpios.iter().filter(|(_, _, e)| e.confianza >= SIN_DUDA || !e.entorno.lecturas.is_empty());
+            let respuestas = leidas.map(|(leida, correcta, e)| respuesta(&self.candidatas(leida, e.confianza, &entorno(e)), correcta));
+            respuestas.filter(|(senales, _)| !senales.is_empty()).collect()
+        };
+        let (completos, a_ciegas) = (casos(|e| e.entorno.clone()), casos(|e| Entorno { lecturas: Vec::new(), ..e.entorno.clone() }));
+        self.juez.entrenar(&completos);
+        self.juez_a_ciegas.entrenar(&a_ciegas);
     }
 
     fn aprender_tipo(&mut self, bloque: &Bloque, pagina: &ce_modelo::Pagina, correcto: TipoBloque) {
@@ -310,9 +420,25 @@ impl Perfil {
 
     /// Propone una corrección para una palabra leída por el OCR.
     pub fn corregir(&self, palabra: &str, confianza: f32) -> Option<String> {
+        self.revisar(palabra, confianza, &Entorno::default()).0
+    }
+
+    /// La corrección de una palabra, si es segura, y si no, la probabilidad de que
+    /// haya que cambiarla.
+    fn revisar(&self, palabra: &str, confianza: f32, entorno: &Entorno) -> (Option<String>, f32) {
         let (antes, nucleo, despues) = separar_signos(palabra);
-        let nuevo = self.de_memoria(nucleo).or_else(|| self.por_parecido(nucleo, confianza))?;
-        Some(format!("{antes}{nuevo}{despues}"))
+        if let Some(nuevo) = self.de_memoria(nucleo) {
+            return (Some(format!("{antes}{nuevo}{despues}")), 1.0);
+        }
+        // Si el usuario ya ha revisado esta lectura, manda lo que dijo.
+        if self.palabras.contains_key(nucleo) {
+            return (None, 0.0);
+        }
+        match self.proponer_en(palabra, confianza, entorno) {
+            Some((nueva, p)) if p >= SEGURIDAD => (Some(nueva), p),
+            Some((_, p)) => (None, p),
+            None => (None, 0.0),
+        }
     }
 
     fn de_memoria(&self, leida: &str) -> Option<String> {
@@ -326,21 +452,9 @@ impl Perfil {
         (mejor != leida && *votos > otros && !existe).then(|| mejor.clone())
     }
 
-    fn por_parecido(&self, leida: &str, confianza: f32) -> Option<String> {
-        // Si el usuario ya ha revisado esta lectura, manda lo que dijo.
-        if self.palabras.contains_key(leida) || self.vocabulario.contains_key(&leida.to_lowercase()) {
-            return None;
-        }
-        // «Secretaría» no pasa a «Secretaria»: si ha leído una tilde y así existe, está.
-        let quita_tilde = |nueva: &str| {
-            self.conocida(leida) && nueva.to_lowercase() == juez::sin_tildes(leida) && nueva.to_lowercase() != leida.to_lowercase()
-        };
-        self.proponer(leida, confianza).filter(|(nueva, p)| *p >= SEGURIDAD && !quita_tilde(nueva)).map(|(nueva, _)| nueva)
-    }
-
     fn conocida(&self, palabra: &str) -> bool {
         let minusculas = palabra.to_lowercase();
-        self.vocabulario.contains_key(&minusculas) || lexico::frecuencia(&minusculas).is_some()
+        self.vocabulario.contains_key(&minusculas) || lexico::uso(&minusculas).is_some()
     }
 
     /// Confianza final de una palabra: baja si tiene letras de sobra para conocerla y no se conoce.
@@ -356,71 +470,108 @@ impl Perfil {
     ///
     /// Sirve también para sugerir cambios dudosos sin aplicarlos.
     pub fn proponer(&self, leida: &str, confianza: f32) -> Option<(String, f32)> {
-        let base = self.base.map(|b| &b.juez);
-        self.candidatas(leida, confianza)
-            .into_iter()
-            .map(|c| (c.nueva, self.juez.probabilidad(base, &c.senales)))
-            .max_by(|a, b| a.1.total_cmp(&b.1))
+        self.proponer_en(leida, confianza, &Entorno::default())
     }
 
-    fn candidatas(&self, leida: &str, confianza: f32) -> Vec<Candidata> {
-        self.propuestas(leida, confianza, |_, v| v)
+    /// Como [`Self::proponer`], sabiendo además qué hay alrededor de la palabra.
+    pub fn proponer_en(&self, palabra: &str, confianza: f32, entorno: &Entorno) -> Option<(String, f32)> {
+        let (antes, leida, despues) = separar_signos(palabra);
+        let candidatas = self.candidatas(leida, confianza, entorno);
+        let senales: Vec<Senales> = candidatas.iter().map(|c| c.senales).collect();
+        let a_ciegas = confianza < SIN_DUDA && entorno.lecturas.is_empty();
+        fn elegir(p: &Perfil, a_ciegas: bool) -> &Juez {
+            if a_ciegas { &p.juez_a_ciegas } else { &p.juez }
+        }
+        let probabilidades = match self.base {
+            Some(base) => self.juez.probabilidades(Some(elegir(base, a_ciegas)), &senales),
+            None => elegir(self, a_ciegas).probabilidades(None, &senales),
+        };
+        let (mejor, p) = candidatas.into_iter().zip(probabilidades).max_by(|a, b| a.1.total_cmp(&b.1))?;
+        // «nive!» es «nivel», y no «nivel!»: el signo era la letra que falta.
+        let letras = |t: &str| t.chars().count();
+        let otra = entorno.lecturas.iter().find(|l| separar_signos(&l.texto).1 == mejor.nueva);
+        if let Some(l) = otra.filter(|l| letras(&mejor.nueva) > letras(leida) && letras(&l.texto) == letras(palabra)) {
+            return Some((l.texto.clone(), p));
+        }
+        Some((format!("{antes}{}{despues}", mejor.nueva), p))
     }
 
-    /// Palabras conocidas que salen de deshacer una confusión de letras o de
-    /// cambiar una sola letra.
-    fn propuestas(&self, leida: &str, confianza: f32, ajuste: impl Fn(&str, Votos) -> Votos) -> Vec<Candidata> {
-        if leida.chars().count() < 3 || !solo_letras(leida) {
+    /// Palabras conocidas que podrían ser la correcta: otras lecturas del OCR, y las que
+    /// salen de deshacer una confusión de letras o de cambiar una sola letra.
+    fn candidatas(&self, leida: &str, confianza: f32, entorno: &Entorno) -> Vec<Candidata> {
+        let letras = leida.chars().count();
+        if letras < 2 || !(solo_letras(leida) || cifra_colada(leida)) {
             return Vec::new();
         }
         let uso = |t: &str| self.vocabulario.get(t).copied().unwrap_or(0);
+        let en_minusculas = leida.to_lowercase();
+        let existe = uso(&en_minusculas) > 0 || lexico::en_diccionario(&en_minusculas);
+        if existe && confianza >= SIN_DUDA {
+            return Vec::new();
+        }
+        let vale = |nueva: &str| {
+            let minusculas = nueva.to_lowercase();
+            // «Secretaría» no pasa a «Secretaria» sin más pruebas: si ha leído una tilde y
+            // así existe, está.
+            let quita_tilde = entorno.lecturas.is_empty() && self.conocida(&en_minusculas) && minusculas == juez::sin_tildes(leida);
+            minusculas != en_minusculas && solo_letras(nueva) && self.conocida(&minusculas) && !quita_tilde && !pierde_un_extremo(leida, nueva)
+        };
         let mut halladas: BTreeMap<String, (String, String)> = BTreeMap::new();
         let tiene_minusculas = leida.chars().any(char::is_lowercase);
-        let mut probar = |i: usize, a: &str, b: &str| {
-            // «caracterIzados»: dentro de una palabra en minúsculas no va una mayúscula.
-            let b = &if i > 0 && tiene_minusculas { b.to_lowercase() } else { b.to_string() };
-            let nueva = format!("{}{b}{}", &leida[..i], &leida[i + a.len()..]);
-            let minusculas = nueva.to_lowercase();
-            if minusculas != leida.to_lowercase() && (uso(&minusculas) > 0 || lexico::frecuencia(&minusculas).is_some()) {
-                halladas.entry(nueva).or_insert_with(|| (a.into(), b.clone()));
-            }
-        };
-        for origen in [Some(self), self.base].into_iter().flatten() {
-            for (a, destinos) in &origen.confusiones {
-                for (i, _) in leida.match_indices(a.as_str()) {
-                    destinos.keys().for_each(|b| probar(i, a, b));
-                }
+        for l in &entorno.lecturas {
+            let nueva = separar_signos(&l.texto).1;
+            let mezcla = tiene_minusculas && nueva.chars().skip(1).any(char::is_uppercase);
+            // «MERCADO1» lleva una llamada a una nota: la cifra se cambia, pero no se quita.
+            let falta_cifra = !solo_letras(leida) && nueva.chars().count() < letras;
+            if nueva.chars().count() > 1 && !mezcla && !falta_cifra && vale(nueva) {
+                halladas.insert(nueva.into(), cambio_de_letras(leida, nueva).unwrap_or_default());
             }
         }
-        una_letra(leida, &mut probar);
-
-        let uso_leida = uso(&leida.to_lowercase());
-        let frecuencias: Vec<f32> =
-            halladas.keys().map(|n| juez::frecuencia(n, uso(&n.to_lowercase()))).collect();
-        halladas
-            .into_iter()
-            .enumerate()
-            .map(|(k, (nueva, letras))| {
-                let rivales = frecuencias.iter().enumerate().filter(|(i, _)| *i != k).map(|(_, f)| *f);
-                let Votos(ciertas, falsas) = ajuste(&nueva, self.votos(&letras.0, &letras.1));
-                let senales = Propuesta {
-                    leida,
-                    nueva: &nueva,
-                    confianza,
-                    votos: (ciertas, falsas),
-                    usos: (uso_leida, uso(&nueva.to_lowercase())),
-                    rival: rivales.fold(lexico::DESCONOCIDA, f32::max),
+        // Si la palabra existe y el OCR ha dicho entre cuáles duda, no hay más que buscar.
+        if letras >= 3 && solo_letras(leida) && (!existe || entorno.lecturas.is_empty()) {
+            let mut probar = |i: usize, a: &str, b: &str| {
+                // «caracterIzados»: dentro de una palabra en minúsculas no va una mayúscula.
+                let b = &if i > 0 && tiene_minusculas { b.to_lowercase() } else { b.to_string() };
+                let nueva = format!("{}{b}{}", &leida[..i], &leida[i + a.len()..]);
+                if vale(&nueva) {
+                    halladas.entry(nueva).or_insert_with(|| (a.into(), b.clone()));
                 }
-                .senales();
-                Candidata { letras, nueva, senales }
-            })
-            .collect()
+            };
+            for origen in [Some(self), self.base].into_iter().flatten() {
+                for (a, destinos) in &origen.confusiones {
+                    for (i, _) in leida.match_indices(a.as_str()) {
+                        destinos.keys().for_each(|b| probar(i, a, b));
+                    }
+                }
+            }
+            una_letra(leida, &mut probar);
+        }
+
+        let encaje = entorno.encaje(leida);
+        let candidata = |(nueva, letras): (String, (String, String))| {
+            let Votos(ciertas, falsas) = self.votos(&letras.0, &letras.1);
+            let senales = Propuesta {
+                leida,
+                nueva: &nueva,
+                confianza,
+                votos: (ciertas, falsas),
+                usos: (uso(&en_minusculas), uso(&nueva.to_lowercase())),
+                ventaja: entorno.ventaja(&nueva, confianza),
+                encaje: entorno.encaje(&nueva) - encaje,
+                tildes: if tiene_minusculas { entorno.tildes.minusculas } else { entorno.tildes.mayusculas },
+            }
+            .senales();
+            Candidata { letras, nueva, senales }
+        };
+        halladas.into_iter().map(candidata).collect()
     }
 
     fn votos(&self, a: &str, b: &str) -> Votos {
         let de = |p: &Perfil| p.confusiones.get(a).and_then(|d| d.get(b)).copied().unwrap_or_default();
         let (mios, suyos) = (de(self), self.base.map(de).unwrap_or_default());
-        Votos(mios.0 + suyos.0, mios.1 + suyos.1)
+        // Lo que corrige una persona es de sus documentos y vale más que lo aprendido de otros.
+        let peso = if self.base.is_some() { PESO_USUARIO } else { 1 };
+        Votos(peso * mios.0 + suyos.0, peso * mios.1 + suyos.1)
     }
 
     /// Aplica lo aprendido a un documento recién analizado.
@@ -446,23 +597,45 @@ impl Perfil {
             {
                 continue;
             }
-            self.corregir_palabras(pagina.bloques.iter_mut().flat_map(Bloque::palabras_mut));
+            let tildes = Tildes::de(pagina.bloques.iter().flat_map(Bloque::palabras));
+            for bloque in &mut pagina.bloques {
+                // Cada celda de una tabla es un texto aparte.
+                let celdas = bloque.tabla.iter_mut().flat_map(|t| &mut t.celdas).map(|c| &mut c.lineas);
+                for lineas in std::iter::once(&mut bloque.lineas).chain(celdas) {
+                    let mut palabras: Vec<&mut Palabra> = lineas.iter_mut().flat_map(|l| &mut l.palabras).collect();
+                    self.corregir_texto(&mut palabras, tildes);
+                }
+            }
         }
         cambian_tipos
     }
 
     /// Corrige palabras seguidas leídas por el OCR y ajusta su confianza. Las que llevan estilo son digitales y no se tocan.
     pub fn corregir_palabras<'a>(&self, palabras: impl IntoIterator<Item = &'a mut Palabra>) {
+        let mut palabras: Vec<&mut Palabra> = palabras.into_iter().collect();
+        let tildes = Tildes::de(palabras.iter().map(|p| &**p));
+        self.corregir_texto(&mut palabras, tildes);
+    }
+
+    fn corregir_texto(&self, palabras: &mut [&mut Palabra], tildes: Tildes) {
         let mut cortada = false;
-        for p in palabras.into_iter().filter(|p| p.estilo.is_none()) {
-            // Los trozos de una palabra partida con guion no están en ningún vocabulario.
-            let trozo = std::mem::replace(&mut cortada, p.texto.ends_with('-')) || cortada;
-            if let Some(nueva) = (!trozo).then(|| self.corregir(&p.texto, p.confianza)).flatten() {
-                p.texto_ocr = Some(std::mem::replace(&mut p.texto, nueva));
+        for i in 0..palabras.len() {
+            // Los trozos de una palabra partida con guion no están en ningún diccionario.
+            let parte = palabras[i].texto.ends_with('-');
+            let trozo = std::mem::replace(&mut cortada, parte) || parte;
+            if trozo || palabras[i].estilo.is_some() {
+                continue;
             }
-            if !trozo {
-                p.confianza = self.recelar(&p.texto, p.confianza);
+            let cerca: Vec<&Palabra> = palabras[i.saturating_sub(1)..].iter().take(3).map(|p| &**p).collect();
+            let entorno = Entorno::de(&cerca, i.min(1), tildes);
+            let p = &mut *palabras[i];
+            let (nueva, probabilidad) = self.revisar(&p.texto, p.confianza, &entorno);
+            match nueva {
+                Some(nueva) => p.texto_ocr = Some(std::mem::replace(&mut p.texto, nueva)),
+                // No es tan seguro como para cambiarla, pero sí para avisar.
+                None => p.confianza = p.confianza.min(1.0 - probabilidad),
             }
+            p.confianza = self.recelar(&p.texto, p.confianza);
         }
     }
 
@@ -475,6 +648,11 @@ impl Perfil {
             self.vocabulario.len()
         )
     }
+}
+
+/// Las señales de unas candidatas y cuál es la correcta, si lo es alguna.
+fn respuesta(candidatas: &[Candidata], correcta: &str) -> (Vec<Senales>, Option<usize>) {
+    (candidatas.iter().map(|c| c.senales).collect(), candidatas.iter().position(|c| c.nueva == correcta))
 }
 
 #[cfg(test)]

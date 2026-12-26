@@ -168,6 +168,18 @@ pub struct Palabra {
     /// Lo que leyó el OCR, si el aprendizaje cambió la palabra.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub texto_ocr: Option<String>,
+    /// Otras lecturas posibles según el OCR, de más a menos probable. Sirven para
+    /// corregirla al terminar el análisis y no se guardan.
+    #[serde(skip)]
+    pub lecturas: Vec<Lectura>,
+}
+
+/// Otra forma de leer una palabra.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lectura {
+    pub texto: String,
+    /// Logaritmo natural de cuánto más probable es que la elegida. Casi siempre es negativo.
+    pub ventaja: f32,
 }
 
 /// Estilo de letra. Solo se conoce con certeza en texto digital.
@@ -478,6 +490,7 @@ mod pruebas {
                 confianza: 1.0,
                 estilo: None,
                 texto_ocr: None,
+                lecturas: vec![],
             })
             .collect();
         Linea { caja: Rect::default(), palabras }

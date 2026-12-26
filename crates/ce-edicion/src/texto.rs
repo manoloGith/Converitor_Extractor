@@ -87,6 +87,7 @@ fn sustituir(viejas: &[Palabra], fichas: &[&str], siguiente: Option<&Palabra>, c
         confianza: 1.0,
         estilo: modelo.and_then(|p| p.estilo.clone()),
         texto_ocr: None,
+        lecturas: vec![],
     };
     let (n, m) = (viejas.len(), fichas.len());
     if m == 0 {

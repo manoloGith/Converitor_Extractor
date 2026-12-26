@@ -267,6 +267,7 @@ fn palabras_del_campo(campo: &Control) -> Vec<Palabra> {
                         color: "#000000".into(),
                     }),
                     texto_ocr: None,
+                    lecturas: vec![],
                 });
             }
             x += ancho + letra;
@@ -311,6 +312,7 @@ fn leer_palabras(pagina: &PdfPage, t: &Transformacion, limites: &Rect) -> Result
             confianza: 1.0,
             estilo: Some(estilo(&c)),
             texto_ocr: None,
+            lecturas: vec![],
         });
     }
     palabras.extend(actual);

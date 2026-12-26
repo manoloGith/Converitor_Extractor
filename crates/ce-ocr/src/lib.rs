@@ -4,16 +4,17 @@
 //! puede cambiar el motor sin tocar nada más. [`MotorPaddle`] es el motor
 //! incluido: usa los modelos PP-OCRv6 pequeños con ONNX Runtime.
 
-use ce_modelo::{Linea, Palabra, Rect};
+mod lector;
+
+use ce_modelo::{Lectura, Linea, Palabra, Rect};
 use image::RgbImage;
 use oar_ocr::core::config::OrtSessionConfig;
 use oar_ocr::core::inference::set_ort_environment;
-use oar_ocr::oarocr::{CtcDecoding, EdgeProcessor, RecognitionPreprocessing, TextCroppingProcessor};
-use oar_ocr::predictors::{
-    DocumentOrientationPredictor, TextDetectionConfig, TextDetectionPredictor, TextRecognitionPredictor,
-};
-use oar_ocr::processors::{BoundingBox, CtcFrame, LimitType, quad_box_order};
+use oar_ocr::oarocr::{EdgeProcessor, TextCroppingProcessor};
+use oar_ocr::predictors::{DocumentOrientationPredictor, TextDetectionConfig, TextDetectionPredictor};
+use oar_ocr::processors::{BoundingBox, LimitType, quad_box_order};
 use oar_ocr::utils::read_character_dict;
+use lector::{Lector, Marca, Renglon};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -86,12 +87,9 @@ pub fn sesion(hilos: usize) -> OrtSessionConfig {
     OrtSessionConfig::new().with_intra_threads(hilos.max(1)).with_memory_pattern(false)
 }
 
-/// Renglones que se leen a la vez. Con más, la CPU no va más rápida.
-const LOTE: usize = 4;
-
 pub struct MotorPaddle {
     detector: TextDetectionPredictor,
-    lector: TextRecognitionPredictor,
+    lector: Lector,
     orientacion: DocumentOrientationPredictor,
 }
 
@@ -114,11 +112,7 @@ impl MotorPaddle {
             .with_ort_config(sesion(hilos))
             .build(det)
             .map_err(error_carga)?;
-        let lector = TextRecognitionPredictor::builder()
-            .character_dict(letras)
-            .with_ort_config(sesion(hilos))
-            .build(rec)
-            .map_err(error_carga)?;
+        let lector = Lector::nuevo(&rec, &letras, hilos)?;
         let orientacion = DocumentOrientationPredictor::builder()
             .with_ort_config(sesion(hilos))
             .build(modelo("pp-lcnet_x1_0_doc_ori.onnx")?)
@@ -139,18 +133,8 @@ impl MotorOcr for MotorPaddle {
 
         // Se pide la seguridad de cada letra: con la media del renglón, una palabra mal
         // leída pasa inadvertida entre las demás.
-        let mut lineas: Vec<Option<Linea>> = vec![None; cajas.len()];
-        for (lote, _) in self.lector.recognition_batches(&recortes, LOTE) {
-            let imagenes: Vec<&RgbImage> = lote.iter().map(|&i| recortes[i].as_ref()).collect();
-            let leidos = self
-                .lector
-                .read_lines(&imagenes, RecognitionPreprocessing::Standard, CtcDecoding::FrameSpans, LOTE)
-                .map_err(error_modelo)?;
-            for (i, leido) in lote.into_iter().zip(leidos) {
-                lineas[i] = a_linea(&cajas[i], &leido.frames.unwrap_or_default());
-            }
-        }
-        Ok(lineas.into_iter().flatten().collect())
+        let renglones = self.lector.leer(&recortes)?;
+        Ok(cajas.iter().zip(&renglones).filter_map(|(c, r)| a_linea(c, r)).collect())
     }
 
     fn cuartos_para_enderezar(&self, imagen: &RgbImage) -> Result<u8, ErrorOcr> {
@@ -179,31 +163,32 @@ struct Letra {
 }
 
 /// Coloca las letras de un renglón. El límite entre dos está a medio camino de sus centros.
-fn a_letras(marcas: &[CtcFrame], caja: Rect) -> Vec<Letra> {
-    // El modelo mira el renglón por franjas iguales; la marca más corta ocupa una.
-    let franja = marcas.iter().filter(|m| m.right < 1.0).map(|m| m.right - m.left).fold(1.0, f64::min);
+fn a_letras(renglon: &Renglon, caja: Rect) -> Vec<Letra> {
+    let marcas = &renglon.marcas;
+    let franja = 1.0 / renglon.largo;
+    let izquierda = |m: &Marca| m.inicio as f32 * franja;
     // En un recorte más alto que ancho puede inventar letras fuera de él: se reparten por igual.
-    let fuera = marcas.iter().filter(|m| m.left >= 1.0).count() > 2 || franja == 1.0;
-    let centro = |(i, m): (usize, &CtcFrame)| {
-        let parte = if fuera { (i as f64 + 0.5) / marcas.len() as f64 } else { m.left + franja / 2.0 };
-        caja.x + caja.ancho * parte as f32
+    let fuera = marcas.iter().filter(|m| izquierda(m) >= 1.0).count() > 2 || franja >= 1.0;
+    let centro = |(i, m): (usize, &Marca)| {
+        let parte = if fuera { (i as f32 + 0.5) / marcas.len() as f32 } else { izquierda(m).min(1.0) + franja / 2.0 };
+        caja.x + caja.ancho * parte
     };
     let centros: Vec<f32> = marcas.iter().enumerate().map(centro).collect();
     let limite = |i: usize| ((centros[i] + centros[i + 1]) / 2.0).clamp(caja.x, caja.derecha());
     let ultima = marcas.len().saturating_sub(1);
-    let letra = |(i, m): (usize, &CtcFrame)| Letra {
-        letra: m.ch,
+    let letra = |(i, m): (usize, &Marca)| Letra {
+        letra: m.letra,
         x0: if i == 0 { caja.x } else { limite(i - 1) },
         x1: if i == ultima { caja.derecha() } else { limite(i) },
-        confianza: m.p,
+        confianza: m.confianza,
     };
     marcas.iter().enumerate().map(letra).collect()
 }
 
-fn a_linea(contorno: &BoundingBox, marcas: &[CtcFrame]) -> Option<Linea> {
+fn a_linea(contorno: &BoundingBox, renglon: &Renglon) -> Option<Linea> {
     let (x0, y0, x1, y1) = contorno.aabb();
     let caja = Rect::desde_bordes(x0, y0, x1, y1);
-    let mut palabras = separar_palabras(&a_letras(marcas, caja), caja);
+    let mut palabras = separar_palabras(&a_letras(renglon, caja), caja, |a, b, leida| renglon.dudas(a, b, leida));
     let esquinas: Vec<_> = contorno.points.iter().map(|p| (p.x, p.y)).collect();
     if let Some((pendiente, alto)) = inclinacion(&esquinas) {
         for p in &mut palabras {
@@ -229,7 +214,9 @@ fn inclinacion(esquinas: &[(f32, f32)]) -> Option<(f32, f32)> {
 }
 
 /// Divide el texto de una línea en palabras y calcula la caja y la confianza de cada una.
-fn separar_palabras(leidas: &[Letra], caja: Rect) -> Vec<Palabra> {
+///
+/// `dudas` da la probabilidad de las letras que van de una posición a otra y sus demás lecturas.
+fn separar_palabras(leidas: &[Letra], caja: Rect, dudas: impl Fn(usize, usize, &str) -> (f32, Vec<(String, f32)>)) -> Vec<Palabra> {
     let letras: Vec<char> = leidas.iter().map(|l| a_latino(l.letra)).collect();
     let borde = |i: usize| (leidas[i].x0, leidas[i].x1);
     let mut palabras: Vec<Palabra> = Vec::new();
@@ -252,18 +239,37 @@ fn separar_palabras(leidas: &[Letra], caja: Rect) -> Vec<Palabra> {
             if i < letras.len() {
                 x1 = x1.min(borde(i - 1).0 + letra);
             }
+            let leida: String = letras[inicio..i].iter().collect();
+            let texto = normalizar(&leida);
+            let mut confianza = confianza(&leidas[inicio..i]);
+            let mut lecturas = Vec::new();
+            if confianza < SIN_DUDA {
+                let (probabilidad, otras) = dudas(inicio, i, &leida);
+                // El modelo puede dudar solo entre dos signos que aquí son la misma letra.
+                confianza = confianza.max(probabilidad.min(SIN_DUDA));
+                for (otra, ventaja) in otras {
+                    let otra = normalizar(&otra);
+                    if otra != texto && !lecturas.iter().any(|l: &Lectura| l.texto == otra) {
+                        lecturas.push(Lectura { texto: otra, ventaja });
+                    }
+                }
+            }
             palabras.push(Palabra {
-                texto: normalizar(&letras[inicio..i].iter().collect::<String>()),
+                texto,
                 caja: Rect::desde_bordes(x0, caja.y, x1.max(x0), caja.abajo()),
-                confianza: confianza(&leidas[inicio..i]),
+                confianza,
                 estilo: None,
                 texto_ocr: None,
+                lecturas,
             });
         }
         inicio = if espacio { i + 1 } else { i };
     }
     palabras
 }
+
+/// Con más confianza que esta no se buscan otras lecturas de una palabra.
+const SIN_DUDA: f32 = 0.9995;
 
 /// Confianza de una palabra: la de su letra menos segura, porque basta una mal leída.
 ///
@@ -311,6 +317,8 @@ fn a_latino(c: char) -> char {
         'ū' | 'ŭ' | 'ů' | 'ű' => 'ú',
         'Ū' | 'Ŭ' | 'Ů' | 'Ű' => 'Ú',
         'û' => 'ü',
+        // La «γ» griega, por la «y» suelta.
+        'γ' => 'y',
         'Û' => 'Ü',
         // Un ideograma en un texto en español es una mancha mal leída.
         '\u{3001}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' => ' ',
@@ -323,6 +331,8 @@ fn normalizar(palabra: &str) -> String {
     match palabra {
         "N°" => return "Nº".into(),
         "n°" => return "nº".into(),
+        // En español solo existe la preposición sin tilde.
+        "à" => return "a".into(),
         _ => {}
     }
     let letras: Vec<char> = palabra.chars().collect();
@@ -373,7 +383,7 @@ mod pruebas {
     #[test]
     fn separa_palabras_con_sus_cajas() {
         let caja = Rect::desde_bordes(0.0, 0.0, 100.0, 10.0);
-        let p = separar_palabras(&letras("el año", caja, 0.9), caja);
+        let p = separar_palabras(&letras("el año", caja, 0.9), caja, |_, _, _| (0.0, Vec::new()));
         assert_eq!(p.iter().map(|p| p.texto.as_str()).collect::<Vec<_>>(), ["el", "año"]);
         assert!((p[1].caja.x - 60.17).abs() < 0.01 && (p[1].caja.derecha() - 100.0).abs() < 0.01);
     }
@@ -383,11 +393,11 @@ mod pruebas {
         let caja = Rect::desde_bordes(0.0, 0.0, 100.0, 10.0);
         let mut l = letras("el año", caja, 1.0);
         l[4].confianza = 0.4;
-        let p = separar_palabras(&l, caja);
+        let p = separar_palabras(&l, caja, |_, _, _| (0.0, Vec::new()));
         assert_eq!(p[1].confianza, 0.4);
         l[5].letra = '”';
         l[5].confianza = 0.1;
-        assert_eq!(separar_palabras(&l, caja)[1].confianza, 0.4);
+        assert_eq!(separar_palabras(&l, caja, |_, _, _| (0.0, Vec::new()))[1].confianza, 0.4);
         // El 1 es solo para lo digital y lo revisado.
         assert!(p[0].confianza > 0.99 && p[0].confianza < 1.0);
     }
@@ -402,7 +412,7 @@ mod pruebas {
     #[test]
     fn despega_la_vineta_y_normaliza() {
         let caja = Rect::desde_bordes(0.0, 0.0, 100.0, 10.0);
-        let textos = |t: &str| separar_palabras(&letras(t, caja, 1.0), caja).into_iter().map(|p| p.texto).collect::<Vec<_>>();
+        let textos = |t: &str| separar_palabras(&letras(t, caja, 1.0), caja, |_, _, _| (0.0, Vec::new())).into_iter().map(|p| p.texto).collect::<Vec<_>>();
         assert_eq!(textos("•Pagar la renta"), ["•", "Pagar", "la", "renta"]);
         assert_eq!(textos("• Pagar"), ["•", "Pagar"]);
         assert_eq!(textos("FACTURA N° 7"), ["FACTURA", "Nº", "7"]);

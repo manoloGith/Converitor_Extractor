@@ -33,10 +33,10 @@ pub struct Interpretado {
 }
 
 const VARIOS: &str = "hay más de un dato de este tipo en el recuadro";
-const CORREGIDO: &str = "se han cambiado letras por cifras parecidas";
+pub(crate) const CORREGIDO: &str = "se han cambiado letras por cifras parecidas";
 const AMBIGUO: &str = "no está claro si la coma separa miles o decimales";
 const CONTROL: &str = "la letra o el dígito de control no coincide";
-const DIA_MES: &str = "el día y el mes parecen cambiados de orden";
+pub(crate) const DIA_MES: &str = "el día y el mes parecen cambiados de orden";
 
 impl TipoCampo {
     pub const TODOS: [TipoCampo; 10] = [
@@ -156,7 +156,7 @@ fn es_dinero(texto: &str) -> bool {
 }
 
 /// Cifra que el OCR confunde con una letra.
-fn a_cifra(c: char) -> Option<char> {
+pub(crate) fn a_cifra(c: char) -> Option<char> {
     Some(match c {
         '0'..='9' => c,
         'O' | 'o' | 'D' | 'Q' => '0',
@@ -261,7 +261,7 @@ const MESES: [&str; 12] = [
     "diciembre",
 ];
 
-fn mes(palabra: &str) -> Option<u32> {
+pub(crate) fn mes(palabra: &str) -> Option<u32> {
     let c = clave(palabra);
     if c == "setiembre" || c == "set" || c == "sept" {
         return Some(9);

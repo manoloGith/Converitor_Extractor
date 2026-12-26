@@ -11,7 +11,7 @@ fn pagina(numero: u32, textos: &[(f32, f32, &str)]) -> Pagina {
                 let ancho = 5.0 * t.chars().count() as f32;
                 let caja = Rect { x: izquierda, y, ancho, alto: 10.0 };
                 izquierda += ancho + 3.0;
-                Palabra { texto: t.into(), caja, confianza: 1.0, estilo: None, texto_ocr: None }
+                Palabra { texto: t.into(), caja, confianza: 1.0, estilo: None, texto_ocr: None, lecturas: vec![] }
             })
             .collect();
         let caja = Rect::envolver(palabras.iter().map(|p| &p.caja)).unwrap();

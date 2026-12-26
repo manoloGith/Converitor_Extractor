@@ -37,6 +37,7 @@ fn separar(imagen: &RgbImage, p: Palabra, salida: &mut Vec<Palabra>) {
     let parte = |texto: &str, x0: f32, x1: f32| Palabra {
         texto: texto.into(),
         caja: Rect::desde_bordes(x0, p.caja.y, x1, p.caja.abajo()),
+        lecturas: vec![],
         ..p.clone()
     };
     salida.push(parte(&p.texto[..byte], p.caja.x, x0));
@@ -111,7 +112,7 @@ mod pruebas {
             x += 6;
         }
         let caja = Rect { x: 3.0, y: 6.0, ancho: x as f32 - 3.0, alto: 28.0 };
-        (imagen, Palabra { texto: texto.into(), caja, confianza: 0.9, estilo: None, texto_ocr: None })
+        (imagen, Palabra { texto: texto.into(), caja, confianza: 0.9, estilo: None, texto_ocr: None, lecturas: vec![] })
     }
 
     fn partes(texto: &str, dibujo: &str) -> Vec<String> {

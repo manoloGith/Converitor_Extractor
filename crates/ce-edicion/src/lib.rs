@@ -405,7 +405,7 @@ mod muestras {
             .map(|t| {
                 let caja = Rect { x, y, ancho: 6.0 * t.chars().count() as f32, alto: 10.0 };
                 x = caja.derecha() + 4.0;
-                Palabra { texto: t.into(), caja, confianza: 0.5, estilo: None, texto_ocr: None }
+                Palabra { texto: t.into(), caja, confianza: 0.5, estilo: None, texto_ocr: None, lecturas: vec![] }
             })
             .collect();
         Linea { caja: Rect::envolver(palabras.iter().map(|p| &p.caja)).unwrap(), palabras }
