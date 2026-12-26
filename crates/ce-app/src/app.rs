@@ -164,6 +164,8 @@ pub fn preparar(ventana: &Ventana) {
         lote: EnMarcha::default(),
         ajustes,
     };
+    p.set_ancho_elegido(app.ajustes.ancho_panel.clamp(300.0, 4000.0));
+    p.set_panel_visible(app.ajustes.panel_visible);
     app.mostrar_ajustes();
     app.conectar_campos();
     APP.with(|a| *a.borrow_mut() = Some(app));
@@ -228,6 +230,14 @@ fn conectar(ventana: &Ventana) {
     p.on_mover_orden(|n| con_app(move |a| a.mover_orden(n)));
     p.on_cambiar_tabla(|n| con_app(move |a| a.cambiar_tabla(n)));
     p.on_cambiar_panel(|n| con_app(move |a| a.cambiar_panel(n)));
+
+    p.on_panel_ajustado(|| {
+        con_app(|a| {
+            a.volcar();
+            a.refrescar();
+        })
+    });
+    p.on_panel_cambiado(|| con_app(|a| a.panel_cambiado()));
 
     p.on_empezar_repaso(|| con_app(|a| a.empezar_repaso()));
     p.on_responder_duda(|t| con_app(move |a| a.responder_duda(&t)));
@@ -796,6 +806,16 @@ impl App {
         self.refrescar();
     }
 
+    fn panel_cambiado(&mut self) {
+        self.volcar();
+        self.con_ventana_mut(|a, p| {
+            (a.ajustes.ancho_panel, a.ajustes.panel_visible) = (p.get_ancho_elegido(), p.get_panel_visible());
+        });
+        // Es solo comodidad: si no se puede guardar, no hace falta avisar.
+        let _ = self.ajustes.guardar();
+        self.refrescar();
+    }
+
     // ---- Reconocer ----
 
     fn reconocer_todo(&mut self) {
@@ -1159,7 +1179,7 @@ impl App {
             forzar_ocr: n.forzar_ocr,
             corregir: n.corregir,
             resaltar: n.resaltar,
-            carpeta: self.ajustes.carpeta.take(),
+            ..self.ajustes.clone()
         };
         self.origen.forzar_ocr = n.forzar_ocr;
         self.encargar(Tarea::Configurar(self.ajustes.config()));

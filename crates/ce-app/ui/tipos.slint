@@ -136,6 +136,9 @@ export global Programa {
 
     // Resultado
     in-out property <int> panel;
+    in-out property <bool> panel-visible: true;
+    /// El que ha elegido el usuario. En una ventana estrecha se ve más pequeño.
+    in-out property <length> ancho-elegido: 420px;
     in property <[BloqueVista]> bloques;
     in property <bool> hay-elegido;
     in property <int> tipo-elegido;
@@ -205,6 +208,10 @@ export global Programa {
     callback mover-orden(int);
     callback cambiar-tabla(int);
     callback cambiar-panel(int);
+    /// Ha cambiado el ancho del panel o si se ve.
+    callback panel-cambiado();
+    /// La ventana ha cambiado de tamaño y el panel con ella.
+    callback panel-ajustado();
 
     callback empezar-repaso();
     callback responder-duda(string);
