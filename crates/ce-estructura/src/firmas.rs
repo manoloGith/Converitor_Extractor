@@ -7,7 +7,7 @@
 mod arboles;
 
 use crate::imagen::{Segmento, Tinta};
-use ce_modelo::{Bloque, Control, Palabra, Rect, TipoBloque, TipoControl};
+use ce_modelo::{Bloque, CONFIANZA_DUDOSA, Control, Linea, Palabra, Rect, TipoBloque, TipoControl};
 use image::{RgbImage, imageops};
 
 /// Medidas de un trazo suelto con las que se decide si es una firma.
@@ -82,10 +82,8 @@ pub fn candidatas(imagen: &RgbImage, escala: f32, bloques: &[Bloque], segmentos:
     let gris = imageops::grayscale(imagen);
     let mut tinta = Tinta::nueva(&gris);
     let (mut seguras, mut dudosas): (Vec<&Palabra>, Vec<&Palabra>) = (Vec::new(), Vec::new());
-    for b in bloques {
-        let (si, no): (Vec<_>, Vec<_>) = b.palabras().partition(|p| es_texto(p, b.tipo == TipoBloque::Imagen));
-        seguras.extend(si);
-        dudosas.extend(no);
+    for l in bloques.iter().flat_map(Bloque::todas_las_lineas) {
+        if es_texto(l) { seguras.extend(&l.palabras) } else { dudosas.extend(&l.palabras) }
     }
     for p in &seguras {
         tinta.borrar(&p.caja.ampliar(0.5).escalar(escala));
@@ -124,10 +122,11 @@ pub fn candidatas(imagen: &RgbImage, escala: f32, bloques: &[Bloque], segmentos:
         .collect()
 }
 
-/// Lo que el OCR lee con seguridad no es una firma. Las que parecen un nombre a veces las
-/// lee casi seguro, pero entonces suelen estar en una imagen suelta.
-fn es_texto(p: &Palabra, en_imagen: bool) -> bool {
-    p.estilo.is_some() || p.confianza >= if en_imagen { 0.95 } else { 0.85 }
+/// Lo que el OCR lee con seguridad no es una firma. Se mira el renglón entero, porque una
+/// palabra impresa suelta puede quedar dudosa por una sola letra o por no ser conocida.
+fn es_texto(l: &Linea) -> bool {
+    let suma: f32 = l.palabras.iter().map(|p| p.confianza).sum();
+    l.palabras.iter().any(|p| p.estilo.is_some()) || suma >= CONFIANZA_DUDOSA * l.palabras.len() as f32
 }
 
 /// Cajas, en casillas, de los trazos separados menos de unos 5 puntos.

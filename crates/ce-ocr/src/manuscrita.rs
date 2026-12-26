@@ -16,7 +16,7 @@ pub const MODELO: &str = "htr-small-fp32.onnx";
 /// Por debajo de esta confianza se lee otra vez.
 pub(crate) const DUDOSO: f32 = 0.9;
 /// Lo leído a mano siempre queda señalado para que alguien lo revise.
-const CONFIANZA_MAXIMA: f32 = 0.84;
+const CONFIANZA_MAXIMA: f32 = 0.79;
 
 /// Alto con el que trabaja el modelo y margen blanco que espera a los lados.
 const ALTO: usize = 96;
@@ -199,7 +199,7 @@ mod pruebas {
     fn elige_solo_si_mejora() {
         let elegida = |a: &str, ca: f32, b: &str, cb: f32| elegir(a, ca, lectura(b, cb)).map(|l| l.confianza);
         assert_eq!(elegida("Teade las lmas", 0.59, "tema de las líneas", 0.91), Some(CONFIANZA_MAXIMA));
-        assert_eq!(elegida("", 0.0, "no la van a arreglar", 0.82), Some(0.82));
+        assert_eq!(elegida("", 0.0, "no la van a arreglar", 0.75), Some(0.75));
         // Menos segura, un cero con barra, unos círculos, solo otras mayúsculas, un trozo y unas cifras cambiadas.
         for (a, ca, b, cb) in [
             ("JUNTA MUNICIPAL", 0.8, "Junzo", 0.7),

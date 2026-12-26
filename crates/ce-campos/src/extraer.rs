@@ -4,7 +4,7 @@ use crate::alinear::{Ajuste, Movimiento, ajustar, claves};
 use crate::plantilla::{PARECIDO_MINIMO, casilla_en, etiqueta_de_casilla, firma_en, nombre_de, renglon_debajo, siguiente};
 use crate::texto::{Ficha, buscar_frase, fichas, fichas_de, mismo_renglon, renglones, se_parecen, unir};
 use crate::{Campo, Plantilla, TipoCampo};
-use ce_modelo::{Bloque, Control, Documento, Linea, OrigenTexto, Pagina, Rect, TipoControl};
+use ce_modelo::{CONFIANZA_DUDOSA, Bloque, Control, Documento, Linea, OrigenTexto, Pagina, Rect, TipoControl};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,8 +70,8 @@ impl Registro {
     }
 }
 
-/// Confianza por debajo de la cual se vuelve a leer y se pide revisar.
-const CONFIANZA_MINIMA: f32 = 0.85;
+/// Confianza por debajo de la cual se pide revisar si una casilla está marcada.
+const CASILLA_SEGURA: f32 = 0.85;
 
 /// Por debajo, una firma se confunde a veces con un sello o un dibujo.
 const FIRMA_CLARA: f32 = 0.7;
@@ -183,7 +183,7 @@ fn leer_opciones(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Option<Val
     if marcadas.len() > 1 && !repetidas {
         valor.estado = Estado::Dudoso;
         valor.motivo = Some("hay varias opciones marcadas".into());
-    } else if confianza < CONFIANZA_MINIMA {
+    } else if confianza < CASILLA_SEGURA {
         valor.estado = Estado::Dudoso;
         valor.motivo = Some("no se ve bien cuál está marcada".into());
     }
@@ -192,7 +192,7 @@ fn leer_opciones(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Option<Val
 
 fn valor_marcado(campo: &Campo, pagina: u32, c: &Control) -> Valor {
     let texto = if c.marcado { "Sí" } else { "No" };
-    let seguro = c.confianza >= CONFIANZA_MINIMA;
+    let seguro = c.confianza >= CASILLA_SEGURA;
     Valor {
         texto: texto.into(),
         valor: texto.into(),
@@ -228,7 +228,7 @@ fn leer_firma(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Valor {
     if let Some(c) = firma_en(pagina, &campo.zona) {
         return si_o_no("Sí", c.confianza, c.caja, (c.confianza < FIRMA_CLARA).then_some("no es seguro que sea una firma"));
     }
-    let garabato = fichas.iter().any(|f| dentro(&f.caja, &campo.zona) && f.confianza < CONFIANZA_MINIMA);
+    let garabato = fichas.iter().any(|f| dentro(&f.caja, &campo.zona) && f.confianza < CONFIANZA_DUDOSA);
     let motivo = if garabato {
         Some("hay algo escrito, pero no parece una firma")
     } else if campo.obligatorio {
@@ -236,7 +236,7 @@ fn leer_firma(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Valor {
     } else {
         None
     };
-    si_o_no("No", if garabato { 0.5 } else { CONFIANZA_MINIMA }, campo.zona, motivo)
+    si_o_no("No", if garabato { 0.5 } else { CONFIANZA_DUDOSA }, campo.zona, motivo)
 }
 
 /// Lee un campo cuya zona y etiqueta ya están colocadas en esta página.
@@ -350,9 +350,14 @@ fn renglones_de_mas<'a>(fichas: &'a [Ficha], cogidas: &[&'a Ficha], hasta: Optio
     Vec::new()
 }
 
+/// La confianza de lo peor leído. Un «€» suelto no decide: el importe está en las cifras.
+fn menor_confianza<'a>(palabras: impl Iterator<Item = (&'a str, f32)>) -> f32 {
+    palabras.filter(|(t, _)| t.chars().any(char::is_alphanumeric)).map(|(_, c)| c).fold(1.0, f32::min)
+}
+
 fn interpretar(campo: &Campo, pagina: u32, cogidas: &[&Ficha]) -> Valor {
     let texto = unir(&renglones(cogidas.iter().copied()));
-    let confianza = cogidas.iter().map(|f| f.confianza).fold(1.0, f32::min);
+    let confianza = menor_confianza(cogidas.iter().map(|f| (f.texto.as_str(), f.confianza)));
     let caja = Rect::envolver(cogidas.iter().map(|f| &f.caja)).unwrap_or(campo.zona);
     let leido = campo.tipo.interpretar(&texto);
     let motivo = match &leido {
@@ -360,7 +365,7 @@ fn interpretar(campo: &Campo, pagina: u32, cogidas: &[&Ficha]) -> Valor {
         Some(r) => r
             .aviso
             .map(String::from)
-            .or_else(|| (confianza < CONFIANZA_MINIMA).then(|| "la lectura no es segura".to_string())),
+            .or_else(|| (confianza < CONFIANZA_DUDOSA).then(|| "la lectura no es segura".to_string())),
     };
     Valor {
         nombre: campo.nombre.clone(),
@@ -410,8 +415,8 @@ fn leer_tabla(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Valor {
         }
         for c in cogidas {
             filas[(c.fila - f0) as usize][(c.columna - c0) as usize] = c.texto();
-            let menor = c.lineas.iter().flat_map(|l| &l.palabras).map(|p| p.confianza).fold(1.0, f32::min);
-            confianza = confianza.min(menor);
+            let palabras = c.lineas.iter().flat_map(|l| &l.palabras);
+            confianza = confianza.min(menor_confianza(palabras.map(|p| (p.texto.as_str(), p.confianza))));
         }
     } else {
         // Sin tabla reconocida: un renglón por fila y una columna por cada hueco ancho.
@@ -428,7 +433,7 @@ fn leer_tabla(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Valor {
                     _ => fila.push(f.texto.clone()),
                 }
                 fin = f.caja.derecha();
-                confianza = confianza.min(f.confianza);
+                confianza = confianza.min(menor_confianza(std::iter::once((f.texto.as_str(), f.confianza))));
             }
             filas.push(fila);
         }
@@ -438,7 +443,7 @@ fn leer_tabla(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Valor {
         return vacio(campo, pagina.numero, campo.zona, "no hay texto en el recuadro");
     }
     let texto = filas.iter().map(|f| f.join("\t")).collect::<Vec<_>>().join("\n");
-    let seguro = confianza >= CONFIANZA_MINIMA;
+    let seguro = confianza >= CONFIANZA_DUDOSA;
     Valor {
         nombre: campo.nombre.clone(),
         tipo: campo.tipo,
@@ -454,7 +459,12 @@ fn leer_tabla(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Valor {
 }
 
 /// Compara dos lecturas del mismo campo.
-fn mejor(nueva: &Valor, vieja: &Valor) -> bool {
+pub(crate) fn mejor(nueva: &Valor, vieja: &Valor) -> bool {
+    // Al releer un recorte no se reconocen las celdas: se perderían columnas.
+    let columnas = |v: &Valor| v.filas.iter().map(Vec::len).max().unwrap_or(0);
+    if columnas(nueva) < columnas(vieja) {
+        return false;
+    }
     let nota = |v: &Valor| (v.estado == Estado::Correcto, !v.valor.is_empty(), !v.texto.is_empty());
     let (n, v) = (nota(nueva), nota(vieja));
     n > v || (n == v && nueva.confianza > vieja.confianza)

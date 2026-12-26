@@ -180,6 +180,25 @@ fn vuelve_a_leer_solo_lo_dudoso() {
 }
 
 #[test]
+fn releer_una_tabla_no_le_quita_columnas() {
+    let tabla = |filas: &[&[&str]], confianza, estado| Valor {
+        nombre: "Tabla".into(),
+        tipo: TipoCampo::Tabla,
+        texto: "algo".into(),
+        valor: "algo".into(),
+        confianza,
+        estado,
+        motivo: None,
+        pagina: 1,
+        caja: Rect::default(),
+        filas: filas.iter().map(|f| f.iter().map(|c| c.to_string()).collect()).collect(),
+    };
+    let vieja = tabla(&[&["Mesa", "2", "10,00"]], 0.5, Estado::Dudoso);
+    assert!(!extraer::mejor(&tabla(&[&["Mesa 2 10,00"]], 0.9, Estado::Correcto), &vieja));
+    assert!(extraer::mejor(&tabla(&[&["Mesa", "2", "10,00"]], 0.9, Estado::Correcto), &vieja));
+}
+
+#[test]
 fn afinar_quita_los_datos_de_la_muestra() {
     let (_, mut p) = muestra();
     p.paginas[0].anclas.push(Ancla { texto: "zaragoza".into(), x: 500.0, y: 500.0 });

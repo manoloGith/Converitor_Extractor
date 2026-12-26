@@ -245,7 +245,7 @@ fn sin_escribir(b: &Bloque) -> bool {
     };
     let (total, verticales) = b.palabras().fold((0, 0), |(t, v), p| (t + 1, v + usize::from(vertical(p))));
     let mut confianzas: Vec<f32> = b.palabras().map(|p| p.confianza).collect();
-    verticales * 2 > total || mediana(&mut confianzas).is_some_and(|c| c < 0.45)
+    verticales * 2 > total || mediana(&mut confianzas).is_some_and(|c| c < 0.2)
 }
 
 /// Bloques que se exportan como imagen.

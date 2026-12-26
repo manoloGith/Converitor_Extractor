@@ -445,7 +445,7 @@ impl Nucleo {
         let cuartos = self.ocr()?.cuartos_para_enderezar(&imagen)?;
         // Si casi no se entiende nada, puede que la página esté de lado o del revés.
         let mut mejor = intento(imagen.clone(), cuartos)?;
-        if mejor.2.len() >= 5 && legibilidad(&mejor.2) < 0.7 {
+        if mejor.2.len() >= 5 && legibilidad(&mejor.2) < 0.5 {
             for otro in (0..4).filter(|&c| c != cuartos) {
                 let nuevo = intento(imagen.clone(), otro)?;
                 if nuevo.2.len() >= 5 && legibilidad(&nuevo.2) > legibilidad(&mejor.2) + 0.1 {
