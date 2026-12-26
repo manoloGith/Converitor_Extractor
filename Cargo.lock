@@ -1039,6 +1039,8 @@ dependencies = [
  "ce-ocr",
  "ce-pdf",
  "image",
+ "serde",
+ "serde_json",
  "thiserror 2.0.24",
 ]
 

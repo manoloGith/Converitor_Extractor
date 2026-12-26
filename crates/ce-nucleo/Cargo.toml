@@ -17,3 +17,7 @@ ce-aprendizaje.workspace = true
 ce-campos.workspace = true
 image.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true
