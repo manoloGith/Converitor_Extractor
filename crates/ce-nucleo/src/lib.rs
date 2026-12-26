@@ -20,7 +20,7 @@ use ce_aprendizaje::Perfil;
 use ce_campos::{Plantilla, Registro};
 use ce_estructura::firmas::buscar_firmas;
 use ce_estructura::imagen::{buscar_casillas, buscar_segmentos, enderezar, estimar_inclinacion};
-use ce_estructura::{DetectorDocLayout, DetectorZonas, EntradaPagina, SinDetector, Zona, bloque_en_zona, completar_controles, montar};
+use ce_estructura::{DetectorDocLayout, DetectorZonas, EntradaPagina, SinDetector, Zona, bloque_en_zona, completar_controles, montar, revisar_titulos};
 use ce_modelo::{Bloque, Control, Documento, Enderezado, OrigenTexto, Pagina, Palabra, Rect, TipoBloque, VERSION_FORMATO};
 use ce_ocr::{ErrorOcr, MotorOcr, MotorPaddle};
 use ce_pdf::{ErrorPdf, LectorPdf, PaginaPdf, texto_fiable};
@@ -408,6 +408,10 @@ impl Nucleo {
         let con_firmas = if digital { imagenes.clone() } else { vec![Rect { x: 0.0, y: 0.0, ancho, alto }] };
         let montada = montar(EntradaPagina { ancho, alto, palabras, zonas, segmentos: segmentos.clone(), imagenes });
         let mut bloques = montada.bloques;
+        // En un PDF digital, la negrita y el tamaño exactos ya se han tenido en cuenta.
+        if self.config.corregir && !digital {
+            revisar_titulos(&mut bloques, &imagen, escala);
+        }
         for c in &mut controles {
             c.caja = girar(&c.caja, giro, ancho, alto);
         }

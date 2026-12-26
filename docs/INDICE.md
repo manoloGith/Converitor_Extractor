@@ -31,7 +31,8 @@ pasos siguientes solo leen ese documento.
 4. **Reconocer la estructura** (`ce-estructura`). Títulos con nivel, párrafos,
    listas, tablas con y sin bordes, celdas unidas, imágenes, leyendas, sellos,
    fórmulas, encabezados, pies, notas, números de página, columnas y orden de
-   lectura.
+   lectura. En las páginas escaneadas, una IA pequeña busca los títulos que se
+   le han pasado al modelo, por el grosor, el tamaño y el sitio de la letra.
 5. **Buscar casillas y firmas** (`ce-estructura`). Casillas cuadradas y redondas,
    marcadas o no, y firmas, con una IA de 100 árboles de decisión que ocupa 25 KB.
    Dice dónde hay una firma, no de quién es.
@@ -54,7 +55,9 @@ Límites conocidos:
   Siempre conviene revisarla.
 - Alguna firma se escapa y a veces un sello o un dibujo se toma por una.
 - Las fórmulas se localizan, pero no se convierten a notación matemática.
-- Las tablas sin bordes muy apretadas pueden juntar columnas.
+- Las tablas muy apretadas todavía pueden juntar columnas o renglones, sobre
+  todo las que no tienen bordes.
+- La IA de los títulos a veces toma por título un párrafo corto en negrita.
 - El texto vertical de los márgenes puede salir cortado.
 - En páginas bilingües puede «corregir» al español alguna palabra. Se evita con
   `--sin-corregir`.
@@ -73,6 +76,22 @@ En 48 renglones manuscritos de tres documentos reales falla el 11 % de las letra
 repaso baja los fallos muy poco en la letra manuscrita (del 11,4 % al 11,0 %); ayuda más
 con renglones impresos tapados por un sello o mal escaneados. También se probó un modelo
 en español de 246 MB, 20 veces más lento: fallaba tres veces más y se descartó.
+
+La estructura se mide con 100 páginas escaneadas y revisadas a mano: 60 se usan
+para ajustar y 40 solo para medir. «Antes» es sin el repaso de títulos ni las
+mejoras de tablas escaneadas.
+
+| | Antes, 100 páginas | Ahora, 100 páginas | Antes, 40 de medir | Ahora, 40 de medir |
+| --- | ---: | ---: | ---: | ---: |
+| Títulos encontrados | 76 % | 84 % | 76 % | 85 % |
+| Títulos de más | 5 % | 8 % | 9 % | 16 % |
+| Celdas de tabla bien | 94 % | 98 % | 98 % | 98 % |
+| Columnas de texto bien | 92 % | 92 % | 86 % | 86 % |
+
+En tablas, la mejora sale de las páginas usadas para ajustar; en las 40 de medir
+no hay ganancia y sale perfecta una tabla menos (28 de 36, antes 29). En otras 80 páginas con tablas, no usadas para ajustar y
+comparadas a ojo, cambian 20: unas 9 mejoran claramente, 1 empeora un poco y el
+resto apenas se nota.
 
 ## 2. Exportar
 
@@ -235,3 +254,6 @@ Límites conocidos:
 - `corpus`: 1000 PDF reales en español. La quinta parte está reservada para
   medir y no se usa para entrenar ni ajustar, salvo en el modelo que decide la
   estructura del Word, que se mide como se explica en su apartado.
+- `corpus/estructura.json`: las 100 páginas revisadas a mano. El ejemplo
+  `estructura` de `ce-nucleo` las analiza y `herramientas/medir_estructura.py`
+  compara. `herramientas/entrenar/titulos.py` entrena la IA de los títulos.
