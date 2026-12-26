@@ -2,17 +2,21 @@
 //!
 //! El resto del proyecto solo conoce el rasgo [`MotorOcr`], de modo que se
 //! puede cambiar el motor sin tocar nada más. [`MotorPaddle`] es el motor
-//! incluido: usa los modelos PP-OCRv6 pequeños con ONNX Runtime.
+//! incluido: usa los modelos PP-OCRv6 pequeños con ONNX Runtime. Los renglones que no
+//! lee con seguridad los repasa otro modelo pequeño que conoce la letra manuscrita.
+
+pub mod manuscrita;
 
 use ce_modelo::{Linea, Palabra, Rect};
 use image::RgbImage;
+use manuscrita::{LectorManuscrito, elegir};
 use oar_ocr::core::config::OrtSessionConfig;
 use oar_ocr::core::inference::set_ort_environment;
 use oar_ocr::domain::TextRegion;
 use oar_ocr::oarocr::{OAROCR, OAROCRBuilder};
 use oar_ocr::predictors::DocumentOrientationPredictor;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ErrorOcr {
@@ -56,6 +60,9 @@ pub fn nombre_onnxruntime() -> &'static str {
     }
 }
 
+/// El entorno de ONNX Runtime, para los modelos que no pasan por oar-ocr.
+static ENTORNO: OnceLock<ort::environment::Environment> = OnceLock::new();
+
 /// Carga ONNX Runtime de una carpeta. Hay que llamarla antes de crear modelos.
 pub fn iniciar(carpeta: &Path) -> Result<(), ErrorOcr> {
     static INICIADO: Mutex<bool> = Mutex::new(false);
@@ -66,6 +73,7 @@ pub fn iniciar(carpeta: &Path) -> Result<(), ErrorOcr> {
         let creador = ort::init_from(&ruta).map_err(|e| error(&e))?;
         // Todo es local: tampoco se envían datos de uso.
         let entorno = creador.with_telemetry(false).build().map_err(|e| error(&e))?;
+        let _ = ENTORNO.set(entorno.clone());
         set_ort_environment(entorno).map_err(|e| error(&e))?;
         *iniciado = true;
     }
@@ -86,11 +94,15 @@ pub fn sesion(hilos: usize) -> OrtSessionConfig {
 pub struct MotorPaddle {
     ocr: OAROCR,
     orientacion: DocumentOrientationPredictor,
+    manuscrito: Option<LectorManuscrito>,
 }
 
 impl MotorPaddle {
     /// Carga los modelos de `carpeta` y usa como mucho `hilos` hilos.
-    pub fn nuevo(carpeta: &Path, hilos: usize) -> Result<Self, ErrorOcr> {
+    ///
+    /// Con `repasar`, los renglones dudosos se leen otra vez con el modelo de letra
+    /// manuscrita, si está en la carpeta. Gasta unos 65 MB más de memoria.
+    pub fn nuevo(carpeta: &Path, hilos: usize, repasar: bool) -> Result<Self, ErrorOcr> {
         let modelo = |nombre: &str| exigir(carpeta.join(nombre));
         let ocr = OAROCRBuilder::new(
             modelo("pp-ocrv6_small_det.onnx")?,
@@ -106,14 +118,33 @@ impl MotorPaddle {
             .with_ort_config(sesion(hilos))
             .build(modelo("pp-lcnet_x1_0_doc_ori.onnx")?)
             .map_err(error_carga)?;
-        Ok(Self { ocr, orientacion })
+        let manuscrito = if repasar { LectorManuscrito::nuevo(carpeta.join(manuscrita::MODELO), hilos) } else { None };
+        Ok(Self { ocr, orientacion, manuscrito })
+    }
+
+    /// Vuelve a leer un renglón dudoso. `None` si no mejora.
+    fn releer(&self, imagen: &RgbImage, region: &TextRegion) -> Result<Option<Linea>, ErrorOcr> {
+        let Some(lector) = &self.manuscrito else { return Ok(None) };
+        let (texto, confianza) = region.text_with_confidence().unwrap_or(("", 0.0));
+        if confianza >= manuscrita::DUDOSO {
+            return Ok(None);
+        }
+        let esquinas = esquinas(region);
+        let Some(nueva) = elegir(texto, confianza, lector.leer(imagen, &esquinas)?) else { return Ok(None) };
+        let (x0, y0, x1, y1) = region.bounding_box.aabb();
+        let bordes: Vec<_> = nueva.bordes.iter().map(|b| (x0 + b.0 * (x1 - x0), x0 + b.1 * (x1 - x0))).collect();
+        Ok(en_palabras(&nueva.texto, nueva.confianza, Rect::desde_bordes(x0, y0, x1, y1), &bordes, &esquinas))
     }
 }
 
 impl MotorOcr for MotorPaddle {
     fn reconocer(&self, imagen: &RgbImage) -> Result<Vec<Linea>, ErrorOcr> {
         let paginas = self.ocr.predict(std::slice::from_ref(imagen)).map_err(error_modelo)?;
-        Ok(paginas.iter().flat_map(|p| &p.text_regions).filter_map(a_linea).collect())
+        let mut lineas = Vec::new();
+        for region in paginas.iter().flat_map(|p| &p.text_regions) {
+            lineas.extend(self.releer(imagen, region)?.or_else(|| a_linea(region)));
+        }
+        Ok(lineas)
     }
 
     fn cuartos_para_enderezar(&self, imagen: &RgbImage) -> Result<u8, ErrorOcr> {
@@ -142,9 +173,16 @@ fn a_linea(region: &TextRegion) -> Option<Linea> {
         .flatten()
         .map(|c| (c.x_min(), c.x_max()))
         .collect();
-    let mut palabras = separar_palabras(texto, caja, &bordes, confianza);
-    let esquinas: Vec<_> = region.bounding_box.points.iter().map(|p| (p.x, p.y)).collect();
-    if let Some((pendiente, alto)) = inclinacion(&esquinas) {
+    en_palabras(texto, confianza, caja, &bordes, &esquinas(region))
+}
+
+fn esquinas(region: &TextRegion) -> Vec<(f32, f32)> {
+    region.bounding_box.points.iter().map(|p| (p.x, p.y)).collect()
+}
+
+fn en_palabras(texto: &str, confianza: f32, caja: Rect, bordes: &[(f32, f32)], esquinas: &[(f32, f32)]) -> Option<Linea> {
+    let mut palabras = separar_palabras(texto, caja, bordes, confianza);
+    if let Some((pendiente, alto)) = inclinacion(esquinas) {
         for p in &mut palabras {
             let y = caja.centro().1 + pendiente * (p.caja.centro().0 - caja.centro().0);
             p.caja = Rect { y: y - alto / 2.0, alto, ..p.caja };

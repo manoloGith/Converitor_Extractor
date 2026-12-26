@@ -159,7 +159,7 @@ impl Nucleo {
         if self.ocr.get().is_none() {
             ce_ocr::iniciar(&self.config.carpeta)?;
             // Si otro hilo se ha adelantado, se usa el suyo.
-            let _ = self.ocr.set(Box::new(MotorPaddle::nuevo(&self.modelos(), self.config.hilos)?));
+            let _ = self.ocr.set(Box::new(MotorPaddle::nuevo(&self.modelos(), self.config.hilos, self.config.consumo == Consumo::Normal)?));
         }
         Ok(self.ocr.get().expect("se acaba de crear").as_ref())
     }
