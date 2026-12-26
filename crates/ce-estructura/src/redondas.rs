@@ -422,7 +422,7 @@ mod pruebas {
                 opciones.push(Control { tipo: TipoControl::Opcion, caja: caja(i, f), nombre: String::new(), valor: LETRA_SIN_LEER.into(), marcado, confianza: 1.0 });
                 if !marcado {
                     let texto = ["A", "Ⓑ", "©", "D"][i];
-                    palabras.push(Palabra { texto: texto.into(), caja: caja(i, f), confianza: 1.0, estilo: None, texto_ocr: None });
+                    palabras.push(Palabra { texto: texto.into(), caja: caja(i, f), confianza: 1.0, estilo: None, texto_ocr: None, lecturas: vec![] });
                 }
             }
         }
