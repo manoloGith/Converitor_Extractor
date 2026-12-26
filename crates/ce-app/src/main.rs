@@ -7,6 +7,7 @@ mod app;
 mod campos;
 mod exportar;
 mod lienzo;
+mod tabla;
 mod tareas;
 mod visor;
 mod vista;

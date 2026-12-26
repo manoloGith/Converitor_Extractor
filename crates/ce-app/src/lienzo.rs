@@ -59,6 +59,11 @@ impl Escena<'_> {
         })
     }
 
+    /// Si el punto cae en un tirador del recuadro elegido.
+    pub fn en_asa(&self, p: Punto) -> bool {
+        self.asa(p).is_some()
+    }
+
     /// Cursor: 0 normal, 1 dibujar, 2 mover, 3 y 4 diagonales, 5 vertical, 6 horizontal.
     pub fn cursor(&self, p: Punto) -> i32 {
         match self.asa(p) {

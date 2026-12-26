@@ -39,7 +39,10 @@ pasos siguientes solo leen ese documento.
    Dice dónde hay una firma, no de quién es.
 6. **Corregir y aprender** (`ce-aprendizaje`). Una IA pequeña corrige lecturas
    dudosas y aprende de cada corrección. Señala lo que conviene repasar: cada
-   palabra vale lo que su letra menos segura, y menos si no la conoce.
+   palabra vale lo que su letra menos segura, y menos si no la conoce. También
+   guarda las zonas y las líneas de tabla que marca una persona, y las repite en
+   las páginas iguales: las reconoce por sus palabras impresas y su sitio, sin
+   volver a usar el OCR.
 7. **Guardar** (`ce-modelo`). Un formato JSON propio, con versión.
 
 Palabras dudosas, revisando a mano unas 1.000 de la primera página de 149 PDF:
@@ -239,10 +242,13 @@ Lo hacen `ce-app`, la ventana, y `ce-edicion`, las correcciones.
   como en FineReader.
 - Se reconoce página a página: cada una se puede corregir mientras se leen las
   demás, y al detener no se pierde lo hecho.
-- Los bloques se dibujan, se mueven y cambian de tipo con el ratón. La zona nueva
-  se vuelve a leer. En las tablas se dividen, unen y borran filas y columnas.
+- Los bloques se dibujan, se mueven y cambian de tipo con el ratón. Un área se
+  puede leer como texto con sus títulos, imagen, tabla, formulario u otro tipo.
+- Las líneas de las tablas se ven sobre la página: un clic traza una entera y
+  arrastrando, solo un tramo. Se mueven, se quitan, y las celdas se combinan y se
+  separan. Si una línea nueva corta una palabra, se releen solo esas celdas.
 - Repaso de las palabras dudosas junto a su imagen. La IA aprende al cerrar el
-  documento o al abrir otro.
+  documento, al abrir otro o al reconocer más páginas.
 - Al reconocer un formulario, sus campos aparecen solos. «Detectar formulario» los
   añade a los recuadros dibujados sin cambiar estos.
 - Los recuadros de campos se guardan como plantilla y se colocan solos en los
@@ -262,6 +268,10 @@ Límites conocidos:
 - Las carpetas se saltan los PDF con contraseña. Hay que abrirlos uno a uno.
 - Al exportar solo entran las páginas reconocidas, salvo en PDF, que las lleva
   todas.
+- Las zonas aprendidas solo se repiten en páginas con el mismo impreso, y hacen
+  falta al menos ocho palabras en común.
+- Al estirar una tabla o leerla otra vez como «Tabla» se buscan sus líneas de nuevo y
+  se pierden las dibujadas. Para conservarlas está «Volver a leer la tabla».
 
 ## Cómo se comprueba
 

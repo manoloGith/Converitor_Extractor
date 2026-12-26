@@ -1,7 +1,7 @@
 import { Palette, Button, ProgressIndicator, TabWidget } from "std-widgets.slint";
 import { Programa, Estilo, Dialogo, Miniatura, Marco, BloqueVista, CeldaVista, CampoVista, Duda, FilaLote, Ajustes } from "tipos.slint";
 import { BotonBarra, BotonIcono, Separador } from "controles.slint";
-import { VisorPagina, BarraPagina, TiraPaginas } from "pagina.slint";
+import { VisorPagina, BarraPagina, BarraZona, TiraPaginas } from "pagina.slint";
 import { PanelTexto } from "resultado.slint";
 import { PanelCampos } from "campos.slint";
 import { Dialogos } from "dialogos.slint";
@@ -150,8 +150,11 @@ export component Ventana inherits Window {
         }
     }
 
-    FocusScope {
+    teclas := FocusScope {
         enabled: root.libre;
+        // Los atajos siguen valiendo después de usar la barra de la zona.
+        property <bool> hay-zona: Programa.hay-zona;
+        changed hay-zona => { self.focus(); }
         key-pressed(e) => {
             if e.modifiers.control && !e.modifiers.shift && (e.text == "z" || e.text == "Z") {
                 Programa.deshacer();
@@ -166,6 +169,11 @@ export component Ventana inherits Window {
                 return accept;
             }
             if e.text == Key.Escape {
+                if Programa.herramienta != 0 {
+                    Programa.herramienta = 0;
+                    Programa.herramienta-cambiada();
+                    return accept;
+                }
                 Programa.dibujar = false;
                 Programa.elegir-bloque("");
                 return accept;
@@ -190,6 +198,10 @@ export component Ventana inherits Window {
                 VerticalLayout {
                     horizontal-stretch: 1;
                     if Programa.abierto : BarraPagina { }
+                    if Programa.abierto && Programa.panel == 0 : BarraZona {
+                        ancha: root.ancho-ventana - (Programa.panel-visible ? root.ancho-panel : 30px) > 780px;
+                        usada => { teclas.focus(); }
+                    }
                     if Programa.abierto : VisorPagina { vertical-stretch: 1; }
                     if !Programa.abierto : Rectangle {
                         background: Estilo.fondo-visor;

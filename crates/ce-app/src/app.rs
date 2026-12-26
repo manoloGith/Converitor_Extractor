@@ -7,7 +7,8 @@ use crate::ajustes::Guardados;
 use crate::campos::{self, Campos};
 use crate::exportar::{self, EnMarcha};
 use crate::lienzo::{Escena, Hecho, Lienzo};
-use crate::tareas::{self, Aviso, Obrero, Origen, Tarea, Zona};
+use crate::tabla::{self, GestoTabla};
+use crate::tareas::{self, Aviso, Obrero, Origen, SitioTabla, Tarea, Zona};
 use crate::visor::{self, Peticion, Vista};
 use crate::vista::{self, Eleccion, TIPOS, modelo, plural};
 use crate::{Ajustes, BloqueVista, Dialogo, Duda, Marco, Miniatura, Programa, Ventana};
@@ -16,7 +17,7 @@ use ce_campos::Campo;
 use ce_edicion::{CambioTabla, Editor, Sitio};
 use ce_modelo::{Documento, Enderezado, Pagina, Rect, TipoBloque, VERSION_FORMATO};
 use ce_nucleo::pdf::{ErrorPdf, entrada};
-use ce_nucleo::rutas;
+use ce_nucleo::{ClaseZona, ZonaLeida, rutas};
 use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 use std::cell::RefCell;
@@ -80,10 +81,13 @@ pub struct App {
     pub ocupado: bool,
     miniaturas: Rc<VecModel<Miniatura>>,
     bloques: Rc<VecModel<BloqueVista>>,
-    escala: f32,
+    pub escala: f32,
     ajuste: Ajuste,
     pub eleccion: Eleccion,
     lienzo: Lienzo,
+    pub gesto_tabla: Option<GestoTabla>,
+    /// Zona dibujada de la que aún no se ha dicho qué es.
+    marcada: Option<Rect>,
     /// Texto que se está escribiendo y aún no ha pasado al documento.
     pendiente: Option<(u32, String, Option<usize>, String)>,
     repaso: Option<(Perfil, usize, i32)>,
@@ -156,6 +160,8 @@ pub fn preparar(ventana: &Ventana) {
         ajuste: Ajuste::Ancho,
         eleccion: Eleccion::default(),
         lienzo: Lienzo::default(),
+        gesto_tabla: None,
+        marcada: None,
         pendiente: None,
         repaso: None,
         siguiente: None,
@@ -171,6 +177,7 @@ pub fn preparar(ventana: &Ventana) {
     APP.with(|a| *a.borrow_mut() = Some(app));
     conectar(ventana);
     campos::preparar(ventana);
+    tabla::preparar(ventana);
     exportar::preparar(ventana);
 }
 
@@ -227,6 +234,7 @@ fn conectar(ventana: &Ventana) {
     p.on_cambiar_tipo(|t| con_app(move |a| a.cambiar_tipo(t as usize)));
     p.on_cambiar_nivel(|n| con_app(move |a| a.cambiar_nivel(n as u8)));
     p.on_borrar_elegido(|| con_app(|a| a.borrar_elegido()));
+    p.on_leer_como(|n| con_app(move |a| a.leer_como(n)));
     p.on_mover_orden(|n| con_app(move |a| a.mover_orden(n)));
     p.on_cambiar_tabla(|n| con_app(move |a| a.cambiar_tabla(n)));
     p.on_cambiar_panel(|n| con_app(move |a| a.cambiar_panel(n)));
@@ -452,6 +460,7 @@ impl App {
         self.tamanos = tamanos;
         self.abierto = true;
         self.pagina = 1;
+        self.desmarcar();
         self.sin_guardar = false;
         self.pendiente = None;
         self.eleccion = Eleccion::default();
@@ -593,24 +602,28 @@ impl App {
                 self.decir(texto);
                 self.reconocido_para_campos();
             }
-            Aviso::Zona { apertura, zona, bloque } if apertura == self.apertura => {
+            Aviso::Zona { apertura, zona, leida } if apertura == self.apertura => self.zona_leida(&zona, *leida),
+            Aviso::Celdas { sitio, leidas } if sitio.apertura == self.apertura => {
                 self.volcar();
-                let vacia = bloque.palabras().next().is_none() && zona.tipo != TipoBloque::Imagen;
-                let id = match zona.bloque {
-                    Some(id) => self.editor.sustituir(zona.pagina, &id, *bloque).then_some(id),
-                    None => self.editor.anadir(zona.pagina, *bloque),
-                };
-                self.sin_guardar = true;
-                if zona.pagina == self.pagina && id.is_some() {
-                    self.eleccion = Eleccion { bloque: id, celda: None };
+                if self.editor.poner_celdas(sitio.pagina, &sitio.bloque, leidas) {
+                    self.cambiado();
                 }
-                self.refrescar();
-                self.decir(if vacia { "No se ha leído texto en esa zona. Puedes escribirlo tú en el panel de la derecha." } else { "Zona leída." });
+                self.decir("Celdas leídas.");
             }
-            Aviso::Aprendido(a) if a.palabras + a.tipos > 0 => self.decir(format!(
-                "La IA ha aprendido de {} y {}.",
+            Aviso::TablaLeida { sitio, tabla } if sitio.apertura == self.apertura => {
+                self.volcar();
+                if self.editor.poner_tabla(sitio.pagina, &sitio.bloque, *tabla) {
+                    self.cambiado();
+                    self.decir("Tabla leída otra vez con tus líneas.");
+                } else {
+                    self.decir("La tabla ha cambiado mientras se leía. Prueba otra vez.");
+                }
+            }
+            Aviso::Aprendido(a) if a.palabras + a.tipos + a.zonas > 0 => self.decir(format!(
+                "La IA ha aprendido de {}, {} y {}.",
                 plural(a.palabras, "palabra corregida", "palabras corregidas"),
-                plural(a.tipos, "cambio de tipo", "cambios de tipo")
+                plural(a.tipos, "cambio de tipo", "cambios de tipo"),
+                plural(a.zonas, "zona marcada", "zonas marcadas")
             )),
             Aviso::Exportado { destino, hecho } => self.exportado(&destino, hecho),
             Aviso::EnLote { fila, estado, detalle } => self.en_lote(fila, estado, detalle),
@@ -680,6 +693,7 @@ impl App {
             return;
         }
         self.volcar();
+        self.desmarcar();
         self.pagina = numero;
         self.eleccion = Eleccion::default();
         let mini = self.miniaturas.row_data(numero as usize - 1).filter(|m| m.lista).map(|m| m.imagen).unwrap_or_default();
@@ -768,8 +782,13 @@ impl App {
         actualizar(&self.bloques, bloques);
         let marcos: Vec<Marco> = if en_campos { self.marcos_campos() } else { self.actual().map(|p| vista::marcos(p, self.eleccion.bloque.as_deref())).unwrap_or_default() };
         let elegido = self.eleccion.bloque.as_deref().and_then(|id| self.editor.bloque(self.pagina, id));
+        let tabla = elegido.filter(|_| !en_campos).and_then(|b| Some((b.caja, b.tabla.as_ref()?)));
+        let rejilla = tabla.map(|(caja, t)| tabla::marcos(&caja, t, &self.eleccion)).unwrap_or_default();
         self.con_ventana(|p| {
             p.set_marcos(modelo(marcos));
+            p.set_hay_tabla(!rejilla.is_empty());
+            p.set_varias_celdas(self.eleccion.hasta.is_some());
+            p.set_rejilla(modelo(rejilla));
             p.set_dudas_pagina(modelo(self.actual().map(vista::dudas).unwrap_or_default()));
             p.set_firmas_pagina(modelo(self.actual().map(vista::firmas).unwrap_or_default()));
             p.set_pagina_reconocida(self.actual().is_some_and(|p| p.error.is_none()));
@@ -798,12 +817,13 @@ impl App {
         });
     }
 
-    fn panel(&self) -> i32 {
+    pub fn panel(&self) -> i32 {
         self.ventana.upgrade().map_or(0, |v| v.global::<Programa>().get_panel())
     }
 
-    fn cambiar_panel(&mut self, n: i32) {
+    pub fn cambiar_panel(&mut self, n: i32) {
         self.volcar();
+        self.desmarcar();
         self.con_ventana(|p| {
             p.set_panel(n);
             p.set_dibujar(false);
@@ -851,7 +871,8 @@ impl App {
         if self.ocupado || !self.abierto {
             return;
         }
-        self.volcar();
+        // Lo corregido hasta ahora ya sirve para las páginas que faltan.
+        self.aprender();
         self.poner_ocupado(true);
         self.decir("Preparando el reconocimiento…");
         self.obrero.cancelar.store(false, Ordering::Relaxed);
@@ -901,14 +922,14 @@ impl App {
         }
     }
 
-    fn cambiado(&mut self) {
+    pub fn cambiado(&mut self) {
         self.sin_guardar = true;
         self.refrescar();
     }
 
     fn elegir(&mut self, bloque: Option<String>, celda: Option<usize>) {
         self.volcar();
-        self.eleccion = Eleccion { bloque, celda };
+        self.eleccion = Eleccion { bloque, celda, hasta: None };
         self.refrescar();
     }
 
@@ -923,11 +944,13 @@ impl App {
         if b.tipo == tipo {
             return;
         }
-        if tipo == TipoBloque::Tabla {
-            return self.leer_zona(b.caja, tipo, Some(id));
+        // Entre una tabla o una imagen y un texto no basta con cambiar el nombre.
+        let con_datos = |t| matches!(t, TipoBloque::Tabla | TipoBloque::Imagen);
+        if tipo == TipoBloque::Tabla || (con_datos(b.tipo) && !con_datos(tipo)) {
+            return self.leer_zona(b.caja, ClaseZona::Bloque(tipo), Some(id));
         }
         if self.editor.cambiar_tipo(pagina, &id, tipo, None) {
-            self.eleccion.celda = None;
+            (self.eleccion.celda, self.eleccion.hasta) = (None, None);
             self.cambiado();
         }
     }
@@ -981,7 +1004,8 @@ impl App {
             _ => CambioTabla::SepararCelda(f, k),
         };
         match self.editor.cambiar_tabla(pagina, &id, cambio) {
-            Ok(()) => {
+            Ok(_) => {
+                self.eleccion.hasta = None;
                 // Las celdas cambian de número: se busca la que ocupa el mismo sitio.
                 let t = self.editor.bloque(pagina, &id).and_then(|b| b.tabla.as_ref());
                 self.eleccion.celda = t.and_then(|t| t.celdas.iter().position(|c| (c.fila, c.columna) == (f, k)));
@@ -1012,12 +1036,15 @@ impl App {
         if self.panel() == 1 {
             return self.cajas_campos();
         }
-        self.actual().map(|p| p.bloques.iter().map(|b| (b.id.clone(), b.caja)).collect()).unwrap_or_default()
+        let mut v: Vec<(String, Rect)> = self.actual().map(|p| p.bloques.iter().map(|b| (b.id.clone(), b.caja)).collect()).unwrap_or_default();
+        // La zona recién dibujada se puede ajustar antes de decir qué es.
+        v.extend(self.marcada.map(|c| (String::new(), c)));
+        v
     }
 
     fn con_escena<T>(&mut self, f: impl FnOnce(&mut Lienzo, &Escena) -> T) -> T {
         let cajas = self.cajas();
-        let elegido = if self.panel() == 1 { self.id_campo_elegido() } else { self.eleccion.bloque.clone() };
+        let elegido = if self.panel() == 1 { self.id_campo_elegido() } else if self.marcada.is_some() { Some(String::new()) } else { self.eleccion.bloque.clone() };
         let dibujar = self.ventana.upgrade().is_some_and(|v| v.global::<Programa>().get_dibujar());
         let escena = Escena { cajas: &cajas, elegido: elegido.as_deref(), dibujar, alcance: 6.0 / self.escala };
         f(&mut self.lienzo, &escena)
@@ -1025,30 +1052,40 @@ impl App {
 
     fn pulsar(&mut self, p: (f32, f32)) {
         self.volcar();
+        let (en_asa, dibujar) = self.con_escena(|_, e| (e.en_asa(p), e.dibujar));
+        if !en_asa && !dibujar && self.tabla_pulsar(p) {
+            return;
+        }
         self.con_escena(|l, e| l.pulsar(p, e));
     }
 
     fn mover(&mut self, p: (f32, f32)) {
-        let c = if self.actual().is_some() { self.con_escena(|_, e| e.cursor(p)) } else { 0 };
+        let mut c = 0;
+        if self.actual().is_some() {
+            let (en_asa, dibujar, normal) = self.con_escena(|_, e| (e.en_asa(p), e.dibujar, e.cursor(p)));
+            c = if en_asa || dibujar { normal } else { self.tabla_mover(p).unwrap_or(normal) };
+        }
         self.con_ventana(|v| v.set_cursor(c));
     }
 
     fn arrastrar(&mut self, p: (f32, f32)) {
-        if !self.lienzo.en_marcha() || self.actual().is_none() {
+        if self.tabla_arrastrar(p) || !self.lienzo.en_marcha() || self.actual().is_none() {
             return;
         }
         let caja = self.lienzo.arrastrar(p, self.medidas(self.pagina));
         let en_campos = self.panel() == 1;
         self.con_ventana(|v| {
-            let tipo = if en_campos { vista::TIPO_CAMPO } else { v.get_tipo_nuevo() };
             if let Some(c) = caja {
-                v.set_provisional(vista::marco("", &c, tipo, "", false));
+                v.set_provisional(vista::marco("", &c, if en_campos { vista::TIPO_CAMPO } else { vista::TIPO_ZONA }, "", false));
             }
             v.set_hay_provisional(caja.is_some_and(|c| c.ancho > 2.0 && c.alto > 2.0));
         });
     }
 
     fn soltar(&mut self, p: (f32, f32)) {
+        if self.tabla_soltar(p) {
+            return;
+        }
         let medidas = self.medidas(self.pagina);
         let hecho = self.lienzo.soltar(p, medidas);
         self.con_ventana(|v| v.set_hay_provisional(false));
@@ -1063,24 +1100,105 @@ impl App {
             return self.gesto_en_campos(hecho);
         }
         match hecho {
-            Hecho::Elegir(id) => self.elegir(id, None),
-            Hecho::Nueva(caja) => {
-                let tipo = self.ventana.upgrade().map_or(1, |v| v.global::<Programa>().get_tipo_nuevo());
-                self.con_ventana(|v| v.set_dibujar(false));
-                self.leer_zona(caja, TIPOS[tipo.clamp(0, 11) as usize], None);
+            Hecho::Elegir(Some(id)) if id.is_empty() => self.marcar(self.marcada),
+            Hecho::Elegir(id) => {
+                self.desmarcar();
+                self.elegir(id, None);
             }
+            Hecho::Nueva(caja) => self.marcar(Some(caja)),
+            Hecho::Cambiada(id, caja) if id.is_empty() => self.marcar(Some(caja)),
             Hecho::Cambiada(id, caja) => {
                 if let Some(b) = self.editor.bloque(self.pagina, &id) {
-                    self.leer_zona(caja, b.tipo, Some(id));
+                    self.leer_zona(caja, ClaseZona::Bloque(b.tipo), Some(id));
                 }
             }
         }
     }
 
-    fn leer_zona(&mut self, caja: Rect, tipo: TipoBloque, bloque: Option<String>) {
+    // ---- Zonas ----
+
+    /// Deja una zona a la vista hasta que se diga qué hay en ella.
+    fn marcar(&mut self, zona: Option<Rect>) {
+        self.elegir(None, None);
+        self.marcada = zona;
+        self.con_ventana(|v| {
+            v.set_dibujar(false);
+            v.set_hay_zona(zona.is_some());
+            if let Some(c) = zona {
+                v.set_provisional(vista::marco("", &c, vista::TIPO_ZONA, "¿Qué hay aquí?", true));
+            }
+            v.set_hay_provisional(zona.is_some());
+        });
+        self.decir("Di qué hay en la zona con los botones de «Leer como»: texto, imagen, tabla, formulario u otro.");
+    }
+
+    pub fn desmarcar(&mut self) {
+        if self.marcada.take().is_some() {
+            self.con_ventana(|v| {
+                v.set_hay_zona(false);
+                v.set_hay_provisional(false);
+            });
+        }
+    }
+
+    /// Lee la zona dibujada o el bloque elegido según lo que ha dicho el usuario que es:
+    /// 0 texto, 1 formulario y, desde 10, los tipos de [`TIPOS`].
+    fn leer_como(&mut self, n: i32) {
+        self.volcar();
+        let clase = match n {
+            0 => ClaseZona::Texto,
+            1 => ClaseZona::Formulario,
+            n => match TIPOS.get(n as usize - 10) {
+                Some(t) => ClaseZona::Bloque(*t),
+                None => return,
+            },
+        };
+        if let Some(caja) = self.marcada {
+            self.desmarcar();
+            return self.leer_zona(caja, clase, None);
+        }
+        let Some((pagina, id)) = self.elegido() else { return };
+        if let Some(b) = self.editor.bloque(pagina, &id) {
+            self.leer_zona(b.caja, clase, Some(id));
+        }
+    }
+
+    fn leer_zona(&mut self, caja: Rect, clase: ClaseZona, bloque: Option<String>) {
         self.decir("Leyendo la zona…");
-        let zona = Zona { pagina: self.pagina, giro: self.giro(self.pagina), caja, tipo, bloque };
+        let zona = Zona { pagina: self.pagina, giro: self.giro(self.pagina), caja, clase, bloque };
         self.encargar(Tarea::LeerZona { apertura: self.apertura, origen: self.origen.clone(), zona });
+    }
+
+    pub fn sitio_de(&self, bloque: String) -> SitioTabla {
+        SitioTabla { apertura: self.apertura, origen: self.origen.clone(), pagina: self.pagina, giro: self.giro(self.pagina), bloque }
+    }
+
+    fn zona_leida(&mut self, zona: &Zona, leida: ZonaLeida) {
+        self.volcar();
+        let imagen = zona.clase == ClaseZona::Bloque(TipoBloque::Imagen);
+        let vacia = !imagen && leida.bloques.iter().all(|b| b.palabras().next().is_none());
+        let es_formulario = leida.controles.is_some();
+        let ids = self.editor.poner_zona(zona.pagina, &zona.caja, zona.bloque.as_deref(), leida.bloques, leida.controles);
+        self.sin_guardar = true;
+        if zona.pagina == self.pagina {
+            self.eleccion = Eleccion { bloque: ids.first().cloned(), ..Eleccion::default() };
+        }
+        self.refrescar();
+        if es_formulario {
+            let n = self.campos_de_zona(zona.pagina, &zona.caja);
+            if n > 0 && self.panel() == 0 {
+                self.cambiar_panel(1);
+            }
+            return self.decir(match n {
+                0 => "No se han encontrado campos nuevos en la zona. En «Campos» puedes dibujar un recuadro sobre cada dato.".to_string(),
+                n => format!("{} en «Campos». Quita los que sobren o dibuja los que falten.", plural(n, "campo encontrado", "campos encontrados")),
+            });
+        }
+        self.decir(match ids.len() {
+            _ if vacia => "No se ha leído texto en esa zona. Puedes escribirlo tú en el panel de la derecha.".to_string(),
+            0 | 1 => "Zona leída.".to_string(),
+            n => format!("Zona leída: {n} bloques."),
+        });
     }
 
     // ---- Repaso de dudas ----

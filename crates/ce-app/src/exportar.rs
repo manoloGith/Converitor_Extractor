@@ -411,6 +411,8 @@ impl App {
             p.set_resumen_lote(Default::default());
         });
         self.obrero.cancelar.store(false, Ordering::Relaxed);
+        // Lo corregido en el documento abierto ya sirve para los de la carpeta.
+        self.aprender();
         self.encargar(Tarea::Lote(Box::new(lote)));
     }
 
