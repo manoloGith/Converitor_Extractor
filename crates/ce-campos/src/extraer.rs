@@ -1,7 +1,7 @@
 //! Aplica una plantilla a un documento y lee cada campo.
 
 use crate::alinear::{Ajuste, Movimiento, ajustar, claves};
-use crate::plantilla::{PARECIDO_MINIMO, casilla_en, etiqueta_de_casilla, firma_en, nombre_de, renglon_debajo, siguiente};
+use crate::plantilla::{PARECIDO_MINIMO, anterior, casilla_en, etiqueta_de_casilla, firma_en, nombre_de, renglon_debajo, siguiente};
 use crate::texto::{Ficha, buscar_frase, fichas, fichas_de, mismo_renglon, renglones, se_parecen, unir};
 use crate::{Campo, Plantilla, TipoCampo};
 use ce_modelo::{CONFIANZA_DUDOSA, Bloque, Control, Documento, Linea, OrigenTexto, Pagina, Rect, TipoControl};
@@ -315,6 +315,15 @@ pub(crate) fn leer_en(pagina: &Pagina, fichas: &[Ficha], campo: &Campo) -> Valor
             if campo.tipo == TipoCampo::Texto || mejor(&otra, &valor) {
                 valor = otra;
             }
+        }
+    }
+    // Un recuadro ajustado a «14 de marzo de 2026» puede dejar fuera el día en «6 de abril de 2026».
+    if valor.valor.is_empty()
+        && let Some(antes) = cogidas.iter().min_by(|a, b| a.caja.x.total_cmp(&b.caja.x)).and_then(|f| anterior(fichas, f))
+    {
+        let otra = interpretar(campo, pagina.numero, &[&[antes], &cogidas[..]].concat());
+        if !otra.valor.is_empty() {
+            valor = otra;
         }
     }
     valor

@@ -1,4 +1,4 @@
-use crate::formularios::{Contexto, es_texto, hay_formulario, parejas, rasgos_imagen, recuadros, tramos};
+use crate::formularios::{Contexto, es_cuadricula, es_texto, hay_formulario, parejas, rasgos_imagen, recuadros, tramos};
 use crate::imagen::Segmento;
 use crate::lineas::{agrupar_en_lineas, alineacion};
 use crate::tablas::{rellenar, tabla_sin_bordes, tablas_con_bordes};
@@ -150,7 +150,7 @@ fn montar_anotando(entrada: EntradaPagina, notas: &mut Option<Ejemplos>) -> Pagi
         for (i, z) in zonas.iter().enumerate() {
             let suelta = match z.tipo {
                 TipoZona::Texto | TipoZona::Titulo | TipoZona::TituloPrincipal => true,
-                TipoZona::Tabla => hay_formulario(&recuadros, &z.caja),
+                TipoZona::Tabla => hay_formulario(&recuadros, &z.caja) && !es_cuadricula(&recuadros, &z.caja),
                 _ => false,
             };
             if suelta {

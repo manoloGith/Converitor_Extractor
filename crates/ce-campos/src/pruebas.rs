@@ -121,6 +121,17 @@ fn sigue_a_la_etiqueta_y_coge_datos_mas_largos() {
 }
 
 #[test]
+fn recupera_el_dia_que_queda_fuera_del_recuadro() {
+    let doc = |fecha: &str| documento("f.pdf", vec![factura(1, "Ana Pérez", fecha, "1.054,76 €", 300.0)]);
+    let muestra = doc("14 de marzo de 2026");
+    let zona = Rect { x: 336.0, y: 118.0, ancho: 100.0, alto: 14.0 };
+    let campo = Campo::nuevo("fecha", TipoCampo::Fecha, 1, zona);
+    let plantilla = Plantilla::crear("Facturas", &muestra, vec![campo]);
+    assert_eq!(valores(&plantilla.extraer(&muestra)), ["2026-03-14"]);
+    assert_eq!(valores(&plantilla.extraer(&doc("6 de abril de 2026"))), ["2026-04-06"]);
+}
+
+#[test]
 fn separa_la_etiqueta_metida_en_el_recuadro() {
     let (doc, _) = muestra();
     let campo = sugerir(&doc, 1, Rect { x: 48.0, y: 118.0, ancho: 100.0, alto: 14.0 });

@@ -3,3 +3,6 @@
 # Datos binarios, aunque Git los tome por texto.
 *.bin binary
 *.fst binary
+# Son documentos de ejemplo: GitHub no los cuenta como código.
+/pruebas/entradas/*.ps linguist-vendored -linguist-detectable
+/pruebas/entradas/*.eps linguist-vendored -linguist-detectable
