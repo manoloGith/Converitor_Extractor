@@ -551,11 +551,13 @@ mod pruebas {
             bloque("", TipoBloque::Parrafo, vec![linea("rótulo", 90.0)]),
         ];
         let hueco = Control { tipo: ce_modelo::TipoControl::Hueco, caja: zona(60.0, 10.0), nombre: String::new(), valor: String::new(), marcado: false, confianza: 1.0 };
+        // Una firma encima no se borra ni impide poner el hueco.
+        e.actual.paginas[0].controles.push(Control { tipo: ce_modelo::TipoControl::Firma, ..hueco.clone() });
         let ids = e.poner_zona(1, &zona(18.0, 104.0), None, nuevos, Some(vec![hueco.clone(), hueco]));
         assert_eq!(ids, ["p1-n1", "p1-n2"]);
         assert_eq!(textos(&e), ["p1-b1:otro", "p1-n1:otro", "p1-n2:cuerpo", "p1-b3:", "p1-b4:final"]);
         assert_eq!(e.bloque(1, "p1-n1").unwrap().nivel, Some(3));
-        assert_eq!(e.pagina(1).unwrap().controles.len(), 1);
+        assert_eq!(e.pagina(1).unwrap().controles.len(), 2);
         e.deshacer();
         assert_eq!(textos(&e).len(), 4);
     }

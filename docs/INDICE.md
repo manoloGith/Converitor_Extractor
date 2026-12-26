@@ -26,19 +26,24 @@ pasos siguientes solo leen ese documento.
 2. **Preparar la página** (`ce-estructura`). Corrige giros de 90° y 180° y
    endereza las torcidas.
 3. **Leer el texto** (`ce-ocr`). Modelos PP-OCRv6 pequeños, solo con la CPU.
+   Los renglones dudosos los repasa otro modelo de 13 MB que conoce la letra
+   manuscrita, salvo con consumo ligero o mínimo. Nunca cambia unas cifras.
 4. **Reconocer la estructura** (`ce-estructura`). Títulos con nivel, párrafos,
    listas, tablas con y sin bordes, celdas unidas, imágenes, leyendas, sellos,
    fórmulas, encabezados, pies, notas, números de página, columnas y orden de
    lectura. En las páginas escaneadas, una IA pequeña busca los títulos que se
    le han pasado al modelo y quita los falsos, por el grosor, el tamaño, el
    sitio y las palabras.
-5. **Corregir y aprender** (`ce-aprendizaje`). Una IA pequeña corrige lecturas
+5. **Buscar casillas y firmas** (`ce-estructura`). Casillas cuadradas y redondas,
+   marcadas o no, y firmas, con una IA de 100 árboles de decisión que ocupa 25 KB.
+   Dice dónde hay una firma, no de quién es.
+6. **Corregir y aprender** (`ce-aprendizaje`). Una IA pequeña corrige lecturas
    dudosas y aprende de cada corrección. Señala lo que conviene repasar: cada
    palabra vale lo que su letra menos segura, y menos si no la conoce. También
    guarda las zonas y las líneas de tabla que marca una persona, y las repite en
    las páginas iguales: las reconoce por sus palabras impresas y su sitio, sin
    volver a usar el OCR.
-6. **Guardar** (`ce-modelo`). Un formato JSON propio, con versión.
+7. **Guardar** (`ce-modelo`). Un formato JSON propio, con versión.
 
 Palabras dudosas, revisando a mano unas 1.000 de la primera página de 149 PDF:
 
@@ -61,7 +66,9 @@ Límites conocidos:
 - Un PostScript con errores no se abre a medias: se rechaza y se dice el motivo.
 - En una captura de pantalla muy larga, de más de unos 4000 píxeles, la letra se
   reduce y se lee peor.
-- La escritura a mano no se lee bien. Los modelos son para texto impreso.
+- La letra manuscrita clara se lee bien, y la cursiva o rápida, con muchos fallos.
+  Siempre conviene revisarla.
+- Alguna firma se escapa y a veces un sello o un dibujo se toma por una.
 - Las fórmulas se localizan, pero no se convierten a notación matemática.
 - Las tablas muy apretadas todavía pueden juntar columnas o renglones, sobre
   todo las que no tienen bordes.
@@ -75,6 +82,16 @@ Medido con 199 páginas de PDF reservados (unas 37.000 palabras): en una muestra
 de 400 palabras al azar, el OCR lee bien cerca del 97 %. Los fallos son sobre
 todo firmas, texto del revés y escaneados muy malos. La IA cambia 196 palabras:
 arregla unas 170 y estropea 3; en el resto la lectura ya era inservible.
+
+Las firmas se midieron con 150 páginas de documentos no usados para entrenar: de 82
+firmadas encontró firma en 72, y de las otras 68 se equivocó en 14. Después se añadieron
+esos fallos al entrenamiento, así que el detector actual no es exactamente el medido. En
+una hoja de respuestas real, con 306 círculos, salen bien las 40 respuestas.
+
+En 48 renglones manuscritos de tres documentos reales falla el 11 % de las letras. El
+repaso baja los fallos muy poco en la letra manuscrita (del 11,4 % al 11,0 %); ayuda más
+con renglones impresos tapados por un sello o mal escaneados. También se probó un modelo
+en español de 246 MB, 20 veces más lento: fallaba tres veces más y se descartó.
 
 La estructura se mide con 100 páginas escaneadas y revisadas a mano: 60 se usan
 para ajustar y 40 solo para medir. «Antes» es sin el repaso de títulos ni las
@@ -184,7 +201,7 @@ rellenables, casillas y huecos (`Pagina::controles`).
    documento se pueden dibujar recuadros. De cada uno se propone el nombre, por la
    etiqueta de al lado, y el tipo de dato. Una plantilla puede mezclar unos y otros.
    - Rellenables: el valor se toma del propio PDF, sin leer la imagen.
-   - Impresos y escaneados: casillas marcadas o no, líneas y recuadros para
+   - Impresos y escaneados: casillas marcadas o no, hojas de respuestas, firmas, líneas y recuadros para
      escribir, celdas con su nombre y textos como «Nombre: Ana».
 2. **Guardar la plantilla.** Un JSON con los recuadros y palabras impresas de la
    muestra, que sirven de referencia.
@@ -201,8 +218,9 @@ Límites conocidos:
 
 - El tipo NIF y la forma de los teléfonos son los de España. Para documentos de
   otros países se usa el tipo texto.
-- No interpreta firmas ni escritura a mano.
-- En los formularios impresos no detecta las casillas redondas, ni los huecos sin un
+- De las firmas solo dice si están. Lo escrito a mano puede salir mal: revísalo.
+- Las casillas redondas se detectan si hay al menos dos iguales y alineadas.
+- En los formularios impresos no detecta los huecos sin un
   texto al lado o centrado debajo. Se cubren con un recuadro.
 - En las hojas de datos, como un informe de laboratorio, también propone campos,
   porque tienen la misma forma que un formulario.

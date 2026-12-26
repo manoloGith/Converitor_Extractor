@@ -48,7 +48,7 @@ target\release\converitor preparar
 target\release\converitor-app
 ```
 
-`preparar` descarga una sola vez las bibliotecas y los modelos (unos 210 MB) en
+`preparar` descarga una sola vez las bibliotecas y los modelos (unos 225 MB) en
 la carpeta `runtime`, y comprueba que son los correctos. Es lo único que usa
 internet. Con Python, `python herramientas/empaquetar.py` prepara en `dist` la
 carpeta portable de Windows.
@@ -76,7 +76,7 @@ Opciones útiles (`converitor analizar --help` las muestra todas):
 | Opción | Para qué |
 | --- | --- |
 | `-p 1,3,5-8` | Analizar solo unas páginas |
-| `--consumo ligero` | Equipos con poca memoria: usa un modelo de estructura de 5 MB en vez de 131 |
+| `--consumo ligero` | Equipos con poca memoria: usa un modelo de estructura de 5 MB en vez de 131 y no repasa los renglones dudosos |
 | `--consumo minimo` | Sin modelo de estructura, solo geometría |
 | `--hilos 1` | Limitar la CPU. Por defecto usa la mitad de los núcleos, hasta 4 |
 | `--forzar-ocr` | Leer la imagen aunque el PDF ya tenga texto |
@@ -113,7 +113,10 @@ converitor plantilla solicitud.pdf --formulario --zona "1:60,520,480,30:Observac
 ```
 
 - Los tipos son `texto`, `numero`, `importe`, `fecha`, `nif`, `iban`, `telefono`,
-  `correo`, `tabla` y `casilla`, que vale «Sí» o «No».
+  `correo`, `tabla`, `casilla` y `firma`. Los dos últimos valen «Sí» o «No»: de una
+  firma se dice si está, no de quién es.
+- Un recuadro sobre varias casillas redondas da la opción marcada. En una hoja de
+  respuestas sale un campo por pregunta.
 - La salida puede ser `.xlsx`, `.csv` o `.json`, con una fila por documento. Lo
   que haya que revisar va marcado y con el motivo.
 - Con varias plantillas, se usa en cada PDF la que más se parece. Si no se parece

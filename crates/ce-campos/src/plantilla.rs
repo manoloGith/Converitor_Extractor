@@ -215,6 +215,12 @@ pub fn sugerir(doc: &Documento, pagina: u32, zona: Rect) -> Campo {
         }
         return campo;
     }
+    if firma_en(p, &zona).is_some_and(|c| c.caja.dentro_de(&zona) > 0.6 && c.caja.area() > 0.1 * zona.area()) {
+        campo.tipo = TipoCampo::Firma;
+        campo.nombre = "Firma".into();
+        campo.preparar(p, &fichas);
+        return campo;
+    }
     // Un recuadro dibujado sobre un campo rellenable se comporta como él.
     let mut rellenables = p.controles.iter().filter(|c| c.tipo == TipoControl::Texto && c.caja.dentro_de(&zona) > 0.7);
     if let (Some(c), None) = (rellenables.next(), rellenables.next()) {
@@ -277,6 +283,14 @@ pub(crate) fn casilla_en<'a>(pagina: &'a Pagina, zona: &Rect) -> Option<&'a Cont
         .filter(|c| matches!(c.tipo, TipoControl::Casilla | TipoControl::Opcion))
         .filter(|c| zona.contiene(c.caja.centro()) || (zona.area() < 6.0 * c.caja.area() && distancia(c) < 0.8 * c.caja.alto))
         .min_by(|a, b| distancia(a).total_cmp(&distancia(b)))
+}
+
+/// Firma que cae en el recuadro. Se firma sin mucho cuidado: suele salirse, sobre todo por arriba.
+pub(crate) fn firma_en<'a>(pagina: &'a Pagina, zona: &Rect) -> Option<&'a Control> {
+    let amplia = Rect::desde_bordes(zona.x - 6.0, zona.y - 15.0, zona.derecha() + 6.0, zona.abajo() + 6.0);
+    let comun = |c: &Control| c.caja.interseccion(&amplia) / c.caja.area().min(amplia.area()).max(1.0);
+    let firmas = pagina.controles.iter().filter(|c| c.tipo == TipoControl::Firma);
+    firmas.map(|c| (comun(c), c)).filter(|(parte, _)| *parte > 0.3).max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, c)| c)
 }
 
 /// Texto de una casilla. Va a su derecha, salvo que el renglón termine en casilla.
