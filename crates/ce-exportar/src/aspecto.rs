@@ -123,7 +123,9 @@ fn medir_pagina(pagina: &Pagina, imagen: Option<RgbImage>) -> (PaginaVista, Vec<
     let Some(imagen) = imagen else {
         return (v, pagina.bloques.iter().map(|b| b.palabras().map(sin_imagen).collect()).collect());
     };
-    let lienzo = Lienzo { escala: imagen.width() as f32 / pagina.ancho, imagen: &imagen };
+    let escala = imagen.width() as f32 / pagina.ancho;
+    let lineas = buscar_segmentos(&imagen, escala * 72.0).into_iter().map(|s| s.escalar(1.0 / escala)).collect();
+    let lienzo = Lienzo { escala, imagen: &imagen, lineas };
 
     let mut medidas = Vec::with_capacity(n);
     for b in &pagina.bloques {
@@ -158,8 +160,7 @@ fn medir_pagina(pagina: &Pagina, imagen: Option<RgbImage>) -> (PaginaVista, Vec<
         }
     }
 
-    let segmentos = buscar_segmentos(&imagen, lienzo.escala * 72.0).into_iter().map(|s| s.escalar(1.0 / lienzo.escala)).collect();
-    clasificar_segmentos(&mut v, segmentos, &lienzo, papel);
+    clasificar_segmentos(&mut v, &lienzo.lineas, &lienzo, papel);
     let sueltos = lienzo.dibujos_sueltos(&v, papel);
     let mayor = sueltos.iter().map(Rect::area).fold(0.0, f32::max);
     let limpiar = |zona: &Rect| {
@@ -184,7 +185,9 @@ fn medir_pagina(pagina: &Pagina, imagen: Option<RgbImage>) -> (PaginaVista, Vec<
     // Una línea dentro de un dibujo ya sale en él.
     v.reglas.retain(|r| !sueltos.iter().any(|z| caja_de(&r.segmento).dentro_de(z) > 0.8));
     for zona in sueltos {
-        if let Some(r) = recortar(&limpiar(&zona), pagina, &zona).and_then(comprimir) {
+        let recorte = recortar(&limpiar(&zona), pagina, &zona);
+        // Si al quitar el texto no queda nada, era solo texto.
+        if let Some(r) = recorte.filter(|r| lienzo.queda_dibujo(r, &zona, papel)).and_then(comprimir) {
             v.sueltos.push((zona, r));
         }
     }
@@ -269,6 +272,8 @@ fn comprimir(imagen: RgbImage) -> Option<RecorteImagen> {
 struct Lienzo<'a> {
     imagen: &'a RgbImage,
     escala: f32,
+    /// Líneas dibujadas en la página.
+    lineas: Vec<Segmento>,
 }
 
 fn luz(p: &Rgb<u8>) -> f32 {
@@ -313,7 +318,9 @@ impl Lienzo<'_> {
             return sin_medir();
         }
         // De 0 (papel) a 1 (tinta).
-        let peso: Vec<f32> = luces.iter().map(|&v| ((v - papel) / (tinta - papel)).clamp(0.0, 1.0)).collect();
+        let mut peso: Vec<f32> = luces.iter().map(|&v| ((v - papel) / (tinta - papel)).clamp(0.0, 1.0)).collect();
+        // El borde de un recuadro no es parte de la letra.
+        self.en_lineas((x0, y0, w, h), alto, |i| peso[i] = 0.0);
         let hay = |x: usize, y: usize| peso[y * w + x] > 0.5;
 
         // La línea de base es donde más baja la cantidad de tinta entre dos filas.
@@ -525,9 +532,37 @@ impl Lienzo<'_> {
         zonas
     }
 
+    /// Recorre los píxeles de una zona, dada por su esquina, su ancho y su alto, que son de una
+    /// línea dibujada: el lado de un recuadro y no el palo de una letra.
+    fn en_lineas(&self, (x0, y0, w, h): (u32, u32, usize, usize), alto: f32, mut hacer: impl FnMut(usize)) {
+        let grosor = (0.7 * self.escala).ceil() as i64;
+        for s in self.lineas.iter().filter(|s| s.hasta - s.desde > 1.5 * alto) {
+            let (origen_a, origen_b, tope_a, tope_b) = if s.horizontal { (y0, x0, h, w) } else { (x0, y0, w, h) };
+            let fija = (s.posicion * self.escala) as i64 - i64::from(origen_a);
+            let recorta = |v: f32| ((v * self.escala) as i64 - i64::from(origen_b)).clamp(0, tope_b as i64) as usize;
+            for a in (fija - grosor).max(0)..(fija + grosor + 1).min(tope_a as i64) {
+                for b in recorta(s.desde)..recorta(s.hasta) {
+                    hacer(if s.horizontal { a as usize * w + b } else { b * w + a as usize });
+                }
+            }
+        }
+    }
+
+    /// Si en el recorte de una zona hay algo más que líneas rectas, que van aparte.
+    fn queda_dibujo(&self, recorte: &RgbImage, zona: &Rect, papel: Color) -> bool {
+        let (w, h) = (recorte.width() as usize, recorte.height() as usize);
+        let mut tinta: Vec<bool> = recorte.pixels().map(|q| (0..3).any(|k| q.0[k].abs_diff(papel[k]) > 60)).collect();
+        let (x0, y0, ..) = self.pixeles(zona);
+        self.en_lineas((x0, y0, w, h), 10.0, |i| tinta[i] = false);
+        tinta.iter().filter(|t| **t).count() * 250 > w * h
+    }
+
     /// Borra el texto de una zona y rellena cada letra con lo que tiene a los lados.
+    ///
+    /// Las líneas dibujadas se respetan: son los recuadros de los formularios.
     fn borrar(&self, imagen: &mut RgbImage, r: &Rect) {
-        let r = r.ampliar(0.15 * r.alto);
+        let alto = r.alto;
+        let r = r.ampliar(0.15 * alto);
         let (x0, y0, x1, y1) = self.pixeles(&r);
         let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
         if w < 4 || h < 4 {
@@ -545,6 +580,7 @@ impl Lienzo<'_> {
                 tapar[v * w + x.saturating_sub(m)..v * w + (x + m + 1).min(w)].fill(true);
             }
         }
+        self.en_lineas((x0, y0, w, h), alto, |i| tapar[i] = false);
         for y in 0..h {
             let mut x = 0;
             while x < w {
@@ -579,7 +615,7 @@ fn papel_y_tinta(luces: &[f32]) -> (f32, f32) {
 }
 
 /// Reparte las líneas dibujadas entre bordes de tabla, subrayados y separadores.
-fn clasificar_segmentos(v: &mut PaginaVista, segmentos: Vec<Segmento>, lienzo: &Lienzo, papel: Color) {
+fn clasificar_segmentos(v: &mut PaginaVista, segmentos: &[Segmento], lienzo: &Lienzo, papel: Color) {
     // Parte de un lado, de `a` a `b`, que cubren las líneas dibujadas.
     let cubierto = |horizontal: bool, posicion: f32, a: f32, b: f32| {
         let suma: f32 = segmentos
@@ -610,7 +646,7 @@ fn clasificar_segmentos(v: &mut PaginaVista, segmentos: Vec<Segmento>, lienzo: &
     let escrito = Rect::envolver(bloques.iter().map(|b| &b.caja)).unwrap_or_default().ampliar(5.0);
     let mut reglas = Vec::new();
     let mut subrayadas = HashSet::new();
-    for s in &segmentos {
+    for s in segmentos {
         let r = caja_de(s);
         if bloques.iter().any(|b| (b.tabla.is_some() || es_dibujo(b)) && r.dentro_de(&b.caja.ampliar(4.0)) > 0.7) {
             continue;
@@ -620,6 +656,8 @@ fn clasificar_segmentos(v: &mut PaginaVista, segmentos: Vec<Segmento>, lienzo: &
             let altura = (s.posicion - l.caja.y) / l.caja.alto;
             (0.1..0.75).contains(&altura) && l.caja.solape_x(&r) > 0.5 * r.ancho
                 || altura < 1.1 && altura > 0.1 && r.ancho < 2.5 * l.caja.alto && l.caja.solape_x(&r) > 0.5 * r.ancho
+                // Los remates de una letra de máquina se tocan justo en la línea de base.
+                || (s.posicion - v.base(l)).abs() < 0.1 * l.caja.alto && r.ancho < 0.6 * l.caja.ancho && l.caja.solape_x(&r) > 0.9 * r.ancho
         });
         if en_texto {
             continue;
@@ -805,9 +843,16 @@ fn tamanos_por_renglon(b: &Bloque, medidas: &[Medida], fuente: &str, comun: f32)
     let mut salida = Vec::with_capacity(medidas.len());
     for l in renglones(b) {
         let n = l.palabras.len();
-        let mut alturas: Vec<f32> = medidas.by_ref().take(n).filter_map(|m| m.altura).collect();
+        let suyas: Vec<&Medida> = medidas.by_ref().take(n).collect();
+        let mut alturas: Vec<f32> = suyas.iter().filter_map(|m| m.altura).collect();
         let letras: usize = l.palabras.iter().map(|p| p.texto.chars().count()).sum();
-        let propio = mediana(&mut alturas).map(|a| (a / metricas::altura_mayuscula(fuente)).min(l.caja.alto));
+        // Con una sola palabra acentuada no hay altura: se calcula por su anchura.
+        let mut anchos: Vec<f32> = l.palabras.iter().zip(&suyas)
+            .filter(|(p, _)| p.texto.chars().count() >= 4 && p.texto.chars().all(char::is_alphanumeric))
+            .filter_map(|(p, m)| Some(m.ancho / (metricas::ancho(&p.texto, fuente, false)? - 0.1)))
+            .collect();
+        let propio = mediana(&mut alturas).map(|a| (a / metricas::altura_mayuscula(fuente)).min(l.caja.alto))
+            .or_else(|| mediana(&mut anchos).map(|a| a.min(0.8 * l.caja.alto)));
         let distinto = propio.filter(|t| b.tabla.is_none() && letras >= 4 && !(0.75..1.3).contains(&(t / comun)));
         salida.extend(std::iter::repeat_n(distinto.unwrap_or(comun), n));
     }

@@ -2,9 +2,10 @@ use ce_modelo::Rect;
 use ce_ocr::{ErrorOcr, error_carga, error_modelo, exigir, sesion};
 use image::RgbImage;
 use oar_ocr::predictors::{LayoutDetectionConfig, LayoutDetectionPredictor};
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TipoZona {
     TituloPrincipal,
     Titulo,
@@ -21,7 +22,7 @@ pub enum TipoZona {
 }
 
 /// Zona de la página con un solo tipo de contenido.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Zona {
     pub tipo: TipoZona,
     pub caja: Rect,

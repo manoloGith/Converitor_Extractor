@@ -5,6 +5,7 @@ mod exportar;
 mod preparar;
 
 use ce_aprendizaje::Perfil;
+use ce_estructura::EntradaPagina;
 use ce_modelo::{Documento, TipoBloque};
 use ce_nucleo::{Config, Consumo, Nucleo, Opciones, rutas};
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -41,6 +42,15 @@ enum Orden {
         json: PathBuf,
         pdf: PathBuf,
         salida: PathBuf,
+    },
+    /// Guarda lo que se pregunta a los modelos de los formularios, para entrenarlos
+    #[command(hide = true)]
+    Ejemplos {
+        /// Un PDF o las entradas que se guardaron la vez anterior, que ahorran el OCR
+        origen: PathBuf,
+        salida: PathBuf,
+        #[arg(long, default_value_t = 1)]
+        hilos: usize,
     },
     /// Aprende de un JSON corregido comparándolo con el original
     Aprender {
@@ -133,6 +143,7 @@ fn main() -> ExitCode {
         Orden::Analizar(a) => analizar(runtime, a),
         Orden::Exportar(e) => exportar::exportar(&runtime, e),
         Orden::Variantes { json, pdf, salida } => exportar::variantes(&runtime, &json, &pdf, &salida),
+        Orden::Ejemplos { origen, salida, hilos } => ejemplos(&runtime, &origen, &salida, hilos),
         Orden::Aprender { original, corregido, perfil } => aprender(&original, &corregido, perfil),
         Orden::Plantilla(c) => campos::crear(runtime, c),
         Orden::Extraer(e) => campos::extraer(runtime, e),
@@ -144,6 +155,20 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Escribe en `salida` los ejemplos y, junto a ellos, las entradas de las que salen.
+fn ejemplos(runtime: &Path, origen: &Path, salida: &Path, hilos: usize) -> Resultado {
+    let entradas: Vec<EntradaPagina> = if origen.extension().is_some_and(|e| e == "pdf") {
+        let config = Config { hilos, ..Config::en(runtime) };
+        let entradas = Nucleo::nuevo(config)?.entradas(origen, &Opciones::default())?;
+        std::fs::write(salida.with_extension("entradas"), serde_json::to_vec(&entradas)?)?;
+        entradas
+    } else {
+        serde_json::from_slice(&std::fs::read(origen)?)?
+    };
+    let ejemplos: Vec<_> = entradas.into_iter().map(ce_estructura::ejemplos).collect();
+    Ok(std::fs::write(salida, serde_json::to_vec(&ejemplos)?)?)
 }
 
 fn analizar(runtime: PathBuf, a: Analizar) -> Resultado {

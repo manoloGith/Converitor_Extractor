@@ -13,4 +13,5 @@ ce-modelo.workspace = true
 ce-ocr.workspace = true
 image.workspace = true
 oar-ocr.workspace = true
+serde.workspace = true
 thiserror.workspace = true

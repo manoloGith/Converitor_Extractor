@@ -19,7 +19,7 @@ mod vinetas;
 use ce_aprendizaje::Perfil;
 use ce_campos::{Plantilla, Registro};
 use ce_estructura::imagen::{buscar_casillas, buscar_segmentos, enderezar, estimar_inclinacion};
-use ce_estructura::{DetectorDocLayout, DetectorZonas, EntradaPagina, SinDetector, Zona, bloque_en_zona, completar_controles, montar};
+use ce_estructura::{DetectorDocLayout, DetectorZonas, EntradaPagina, SinDetector, Zona, bloque_en_zona, completar_controles, cenir, esta_leido, fila_mas_clara, franja_de_letras, montar, renglones_sin_leer};
 use ce_modelo::{Bloque, Control, Documento, Enderezado, OrigenTexto, Pagina, Palabra, Rect, TipoBloque, VERSION_FORMATO};
 use ce_ocr::{ErrorOcr, MotorOcr, MotorPaddle};
 use ce_pdf::{ErrorPdf, LectorPdf, PaginaPdf, texto_fiable};
@@ -126,6 +126,15 @@ pub struct PaginaPreparada {
     pub escala: f32,
     /// Texto incluido en el PDF. Vacío si hay que leer la imagen.
     palabras: Vec<Palabra>,
+}
+
+/// Una página reconocida, antes de montar sus bloques.
+struct Reconocida {
+    entrada: EntradaPagina,
+    imagen: RgbImage,
+    giro: Enderezado,
+    origen: OrigenTexto,
+    controles: Vec<Control>,
 }
 
 impl Nucleo {
@@ -369,7 +378,15 @@ impl Nucleo {
             && !ce_aprendizaje::sin_sentido(pagina.palabras.iter().map(|p| p.texto.as_str()))
     }
 
-    fn analizar_pagina(&self, numero: u32, pagina: PaginaPdf, op: &Opciones) -> Result<Pagina, ErrorNucleo> {
+    /// Lo que se reconoce en cada página antes de montar los bloques. Con esto se
+    /// preparan los ejemplos de entrenamiento (`herramientas/entrenar`).
+    pub fn entradas(&self, ruta: impl AsRef<Path>, opciones: &Opciones) -> Result<Vec<EntradaPagina>, ErrorNucleo> {
+        let pdf = self.lector.abrir(ruta.as_ref(), opciones.contrasena.as_deref())?;
+        (1..=pdf.numero_paginas()).map(|n| Ok(self.reconocer(pdf.leer_pagina(n, PPP, LADO_MAXIMO)?, opciones)?.entrada)).collect()
+    }
+
+    /// Texto, zonas y líneas dibujadas de una página ya enderezada.
+    fn reconocer(&self, pagina: PaginaPdf, op: &Opciones) -> Result<Reconocida, ErrorNucleo> {
         let digital = self.es_digital(&pagina, op);
         let escala = pagina.escala;
         let PaginaPdf { mut ancho, mut alto, mut imagen, mut palabras, mut imagenes, mut controles, .. } = pagina;
@@ -385,6 +402,7 @@ impl Nucleo {
             palabras.clear();
             if !en_blanco(&imagen) {
                 (giro, imagen, palabras) = self.leer_pagina(imagen, escala)?;
+                palabras = self.repasar(&imagen, escala, palabras)?;
             }
             if giro.cuartos % 2 == 1 {
                 (ancho, alto) = (alto, ancho);
@@ -403,11 +421,19 @@ impl Nucleo {
         };
         let segmentos: Vec<_> =
             buscar_segmentos(&imagen, escala * 72.0).into_iter().map(|s| s.escalar(a_puntos)).collect();
-        let montada = montar(EntradaPagina { ancho, alto, palabras, zonas, segmentos: segmentos.clone(), imagenes });
-        let mut bloques = montada.bloques;
         for c in &mut controles {
             c.caja = girar(&c.caja, giro, ancho, alto);
         }
+        Ok(Reconocida { entrada: EntradaPagina { ancho, alto, palabras, zonas, segmentos, imagenes }, imagen, giro, origen, controles })
+    }
+
+    fn analizar_pagina(&self, numero: u32, pagina: PaginaPdf, op: &Opciones) -> Result<Pagina, ErrorNucleo> {
+        let escala = pagina.escala;
+        let a_puntos = 1.0 / escala;
+        let Reconocida { entrada, imagen, giro, origen, mut controles } = self.reconocer(pagina, op)?;
+        let (ancho, alto, segmentos) = (entrada.ancho, entrada.alto, entrada.segmentos.clone());
+        let montada = montar(entrada);
+        let mut bloques = montada.bloques;
         let casillas = buscar_casillas(&imagen, escala * 72.0).into_iter().map(|c| Control { caja: c.caja.escalar(a_puntos), ..c });
         completar_controles(&mut controles, casillas, &segmentos, &bloques, ancho);
         if let Some(carpeta) = &op.carpeta_imagenes {
@@ -445,6 +471,115 @@ impl Nucleo {
         Ok(mejor)
     }
 
+    /// Repasa lo leído en una página: recupera los renglones que el OCR se ha saltado,
+    /// quita los repetidos y separa los que se pisan.
+    fn repasar(&self, imagen: &RgbImage, escala: f32, mut palabras: Vec<Palabra>) -> Result<Vec<Palabra>, ErrorNucleo> {
+        let mut tintas = Vec::new();
+        let mut leidas = Vec::new();
+        let dudoso = |l: &[Palabra]| l.first().is_some_and(|p| p.confianza < 0.8);
+        for l in lineas_leidas(&palabras) {
+            let (renglon, propias) = tinta_del_renglon(imagen, &palabras[l.clone()], escala);
+            tintas.push(renglon);
+            if !dudoso(&palabras[l.clone()]) {
+                leidas.extend(propias);
+            }
+        }
+        let nuevas = self.leer_olvidos(imagen, escala, &leidas)?;
+        // Un renglón que se leyó mal se cambia por lo que haya salido al volver a leerlo.
+        let mejorado = |l: &std::ops::Range<usize>| {
+            dudoso(&palabras[l.clone()]) && palabras[l.clone()].iter().any(|p| nuevas.iter().any(|n| p.caja.contiene(n.caja.centro())))
+        };
+        let quitar: Vec<std::ops::Range<usize>> = lineas_leidas(&palabras).into_iter().filter(mejorado).collect();
+        for l in quitar.into_iter().rev() {
+            let cual = lineas_leidas(&palabras[..l.end]).len() - 1;
+            tintas.remove(cual);
+            palabras.drain(l);
+        }
+        tintas.extend(lineas_leidas(&nuevas).into_iter().map(|l| tinta_del_renglon(imagen, &nuevas[l], escala).0));
+        let antes = palabras.len();
+        let mut lineas = lineas_leidas(&palabras);
+        lineas.extend(lineas_leidas(&nuevas).into_iter().map(|l| l.start + antes..l.end + antes));
+        palabras.extend(nuevas);
+
+        let cajas_antes: Vec<Rect> = palabras.iter().map(|p| p.caja).collect();
+        // Con las cajas del OCR, altas o inclinadas, al montar los bloques se mezclarían
+        // las palabras de dos renglones vecinos.
+        let letras: Vec<Rect> = tintas.iter().map(|t| franja_de_letras(imagen, t).escalar(1.0 / escala)).collect();
+        let cajas: Vec<Rect> = lineas.iter().map(|l| Rect::envolver(palabras[l.clone()].iter().map(|p| &p.caja)).unwrap_or_default()).collect();
+        for (i, l) in lineas.into_iter().enumerate() {
+            let choca = |(j, o): (usize, &Rect)| j != i && o.solape_x(&cajas[i]) > 0.0 && o.solape_y(&cajas[i]) > 0.3 * o.alto.min(cajas[i].alto);
+            if cajas.iter().enumerate().any(choca) {
+                // Toda la tinta del renglón, hasta la mitad del hueco con las letras de los vecinos.
+                let (t, todo) = (letras[i], tintas[i].escalar(1.0 / escala));
+                let vecinas = || letras.iter().filter(|o| o.solape_x(&t) > 0.0);
+                let techo = vecinas().filter(|o| o.abajo() < t.centro().1).map(|o| (o.abajo() + t.y) / 2.0).fold(todo.y - 0.15 * todo.alto, f32::max);
+                let suelo = vecinas().filter(|o| o.y > t.centro().1).map(|o| (o.y + t.abajo()) / 2.0).fold(todo.abajo() + 0.15 * todo.alto, f32::min);
+                palabras[l].iter_mut().for_each(|p| (p.caja.y, p.caja.alto) = (techo.min(t.y), suelo.max(t.abajo()) - techo.min(t.y)));
+            }
+        }
+        separar_encimadas(imagen, &mut palabras, &cajas_antes, escala);
+        repartir_altas(&mut palabras);
+        let repetida = |i: usize| {
+            let p = &palabras[i];
+            palabras.iter().enumerate().any(|(j, o)| {
+                let mejor = (o.confianza, j) > (p.confianza, i);
+                j != i && mejor && p.caja.dentro_de(&o.caja) > 0.7 && se_parecen(&p.texto, &o.texto)
+            })
+        };
+        let quitar: Vec<bool> = (0..palabras.len()).map(repetida).collect();
+        let mut quitar = quitar.into_iter();
+        palabras.retain(|_| !quitar.next().unwrap_or(false));
+        Ok(palabras)
+    }
+
+    /// Lee los renglones que el OCR se ha saltado. `leidas` va en píxeles y el resultado, en puntos.
+    ///
+    /// Se juntan recortados en una sola imagen: apartados de los marcos y las
+    /// casillas que confunden al detector, y con una sola pasada más.
+    fn leer_olvidos(&self, imagen: &RgbImage, escala: f32, leidas: &[Rect]) -> Result<Vec<Palabra>, ErrorNucleo> {
+        const AIRE: u32 = 24;
+        const MAXIMO: usize = 80;
+        let mut renglones = renglones_sin_leer(imagen, leidas, escala * 72.0);
+        // Cientos de «renglones» son una trama o una foto.
+        if renglones.is_empty() || renglones.len() > MAXIMO {
+            return Ok(Vec::new());
+        }
+        renglones.sort_by(|a, b| a.y.total_cmp(&b.y));
+        let recortes: Vec<(Rect, RgbImage)> = renglones
+            .iter()
+            .map(|r| {
+                let margen = 3.0;
+                let zona = Rect::desde_bordes((r.x - margen).max(0.0).floor(), (r.y - margen).max(0.0).floor(), r.derecha() + margen, r.abajo() + margen);
+                let mut recorte = recortar(imagen, &zona);
+                // Los trozos de lo ya leído saldrían repetidos.
+                for l in leidas.iter().filter(|l| !l.contiene(r.centro())) {
+                    borrar(&mut recorte, &Rect { x: l.x - zona.x, y: l.y - zona.y, ..*l });
+                }
+                (zona, recorte)
+            })
+            .collect();
+        let ancho = recortes.iter().map(|(_, i)| i.width()).max().unwrap_or(0) + 2 * AIRE;
+        let alto = recortes.iter().map(|(_, i)| i.height() + AIRE).sum::<u32>() + AIRE;
+        let mut hoja = RgbImage::from_pixel(ancho, alto, image::Rgb([255; 3]));
+        let mut y = AIRE;
+        let mut sitios = Vec::new();
+        for (zona, recorte) in &recortes {
+            imageops::replace(&mut hoja, recorte, i64::from(AIRE), i64::from(y));
+            sitios.push((y as f32, (y + recorte.height()) as f32, zona.x - AIRE as f32, zona.y - y as f32));
+            y += recorte.height() + AIRE;
+        }
+        let nuevas = self.leer(&hoja, escala)?.into_iter().filter_map(|p| {
+            let caja = p.caja.escalar(escala);
+            let centro = caja.centro().1;
+            let (_, _, dx, dy) = *sitios.iter().find(|(y0, y1, ..)| centro >= *y0 && centro <= *y1)?;
+            let caja = Rect { x: caja.x + dx, y: caja.y + dy, ..caja };
+            // De un dibujo salen letras sueltas con poca confianza.
+            let valida = p.confianza > 0.85 && !leidas.iter().any(|l| esta_leido(&caja, l));
+            valida.then(|| Palabra { caja: caja.escalar(1.0 / escala), ..p })
+        });
+        Ok(nuevas.collect())
+    }
+
     fn leer(&self, imagen: &RgbImage, escala: f32) -> Result<Vec<Palabra>, ErrorNucleo> {
         let renglones: Vec<Vec<Palabra>> = self.ocr()?.reconocer(imagen)?.into_iter().map(|l| l.palabras).collect();
         let mut leidas = vinetas::buscar_vinetas(imagen, &renglones);
@@ -480,6 +615,116 @@ impl Nucleo {
         }
         Ok(leidas)
     }
+}
+
+/// Alto que ocupan las letras de un renglón y sitio de cada palabra, en píxeles.
+///
+/// Se mira palabra por palabra porque un dato escrito más alto que su etiqueta
+/// hace que el OCR crea inclinado el renglón.
+fn tinta_del_renglon(imagen: &RgbImage, palabras: &[Palabra], escala: f32) -> (Rect, Vec<Rect>) {
+    let mut propias: Vec<Rect> = palabras.iter().map(|p| cenir(imagen, &p.caja.escalar(escala))).collect();
+    let mediana = |f: fn(&Rect) -> f32| {
+        let mut v: Vec<f32> = propias.iter().map(f).collect();
+        v.sort_by(f32::total_cmp);
+        v.get(v.len() / 2).copied().unwrap_or_default()
+    };
+    let (arriba, abajo) = (mediana(|r| r.y), mediana(Rect::abajo));
+    let todo = Rect::envolver(&propias).unwrap_or_default();
+    let mut anterior = todo.x;
+    for r in &mut propias {
+        // Entre dos palabras seguidas tampoco falta nada.
+        let desde = if r.x - anterior < 1.5 * r.alto { anterior.min(r.x) } else { r.x };
+        anterior = r.derecha();
+        let cerca = arriba < r.abajo() && abajo > r.y;
+        *r = if cerca { Rect::desde_bordes(desde, r.y.min(arriba), r.derecha(), r.abajo().max(abajo)) } else { *r };
+    }
+    (Rect::desde_bordes(todo.x, arriba, todo.derecha(), abajo), propias)
+}
+
+/// Si un texto es casi el otro o un trozo suyo: la mitad de sus letras están en él y no es más largo.
+fn se_parecen(trozo: &str, entero: &str) -> bool {
+    let letras = trozo.chars().count();
+    let comunes = trozo.chars().filter(|c| entero.contains(*c)).count();
+    2 * comunes >= letras && letras <= entero.chars().count() + 1
+}
+
+/// Coloca en su renglón las palabras tan altas que tocan dos: un dato escrito
+/// entre líneas uniría los dos renglones en uno.
+fn repartir_altas(palabras: &mut [Palabra]) {
+    for i in 0..palabras.len() {
+        let p = palabras[i].caja;
+        let vecinas = || {
+            let cerca = move |c: &Rect| c.x - p.derecha() < 6.0 * p.alto && p.x - c.derecha() < 6.0 * p.alto;
+            palabras.iter().map(|o| o.caja).filter(move |c| 1.4 * c.alto < p.alto && p.solape_y(c) > 0.5 * c.alto && cerca(c))
+        };
+        let medio = p.centro().1;
+        let arriba: Vec<Rect> = vecinas().filter(|c| c.centro().1 < medio).collect();
+        let abajo: Vec<Rect> = vecinas().filter(|c| c.centro().1 >= medio).collect();
+        let (Some(a), Some(b)) = (arriba.first(), abajo.first()) else { continue };
+        if a.solape_y(b) > 0.3 * a.alto.min(b.alto) {
+            continue;
+        }
+        // No puede ir donde ya hay otra palabra. En la duda va abajo: los datos se
+        // escriben por encima de la línea de puntos.
+        let ocupado = |v: &[Rect]| v.iter().map(|c| c.solape_x(&p)).sum::<f32>();
+        let sitio = if ocupado(&abajo) > ocupado(&arriba) + 0.3 * p.ancho { a } else { b };
+        (palabras[i].caja.y, palabras[i].caja.alto) = (sitio.y, sitio.alto);
+    }
+}
+
+/// Separa dos renglones que se tocan, como un dato escrito sobre su etiqueta, por la fila con menos tinta.
+///
+/// `antes` son las cajas del OCR: dicen cuál va encima.
+fn separar_encimadas(imagen: &RgbImage, palabras: &mut [Palabra], antes: &[Rect], escala: f32) {
+    let ahora: Vec<Rect> = palabras.iter().map(|p| p.caja).collect();
+    for l in lineas_leidas(palabras) {
+        for i in l {
+            let a = ahora[i];
+            let debajo = (0..ahora.len()).filter(|&j| {
+                let (b, baja) = (&ahora[j], antes[j].centro().1 - antes[i].centro().1);
+                baja > 0.25 * antes[i].alto && a.solape_x(b) > 0.0 && a.solape_y(b) > 0.5 * a.alto.min(b.alto)
+            });
+            for j in debajo.collect::<Vec<_>>() {
+                let (arriba, abajo) = (antes[i].centro().1, antes[j].centro().1);
+                let zona = Rect::desde_bordes(a.x.max(ahora[j].x), arriba, a.derecha().min(ahora[j].derecha()), abajo).escalar(escala);
+                let corte = fila_mas_clara(imagen, &zona) / escala;
+                let (y, fin) = (palabras[i].caja.y.min(arriba - 1.0), palabras[j].caja.abajo().max(abajo + 1.0));
+                (palabras[i].caja.y, palabras[i].caja.alto) = (y, corte - y);
+                (palabras[j].caja.y, palabras[j].caja.alto) = (corte, fin - corte);
+            }
+        }
+    }
+}
+
+/// Tapa una zona con el color del papel.
+fn borrar(imagen: &mut RgbImage, zona: &Rect) {
+    let limite = |v: f32, maximo: u32| v.clamp(0.0, maximo as f32) as u32;
+    let (x0, x1) = (limite(zona.x, imagen.width()), limite(zona.derecha(), imagen.width()));
+    let (y0, y1) = (limite(zona.y, imagen.height()), limite(zona.abajo(), imagen.height()));
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let mut colores: Vec<[u8; 3]> = imagen.pixels().map(|p| p.0).collect();
+    colores.sort_unstable_by_key(|c| c.iter().map(|&v| u32::from(v)).sum::<u32>());
+    let papel = image::Rgb(colores[colores.len() * 3 / 4]);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            imagen.put_pixel(x, y, papel);
+        }
+    }
+}
+
+/// Tramos de palabras seguidas que el OCR leyó como un solo renglón: comparten alto y confianza.
+fn lineas_leidas(palabras: &[Palabra]) -> Vec<std::ops::Range<usize>> {
+    let mut salida: Vec<std::ops::Range<usize>> = Vec::new();
+    for (i, p) in palabras.iter().enumerate() {
+        let sigue = |u: &Palabra| u.confianza == p.confianza && (u.caja.alto - p.caja.alto).abs() < 0.01 && u.caja.x <= p.caja.x;
+        match salida.last_mut() {
+            Some(l) if sigue(&palabras[i - 1]) => l.end = i + 1,
+            _ => salida.push(i..i + 1),
+        }
+    }
+    salida
 }
 
 /// Confianza media, dando más peso a las palabras largas.

@@ -1,10 +1,11 @@
 //! Operaciones de imagen: inclinación, giros y líneas dibujadas.
 
+use serde::{Deserialize, Serialize};
 use ce_modelo::{Control, Enderezado, Rect, TipoControl};
 use image::{GrayImage, Rgb, RgbImage, imageops};
 
 /// Línea recta dibujada en la página: borde de tabla, subrayado o separador.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Segmento {
     pub horizontal: bool,
     /// Coordenada fija: `y` si es horizontal, `x` si es vertical.
@@ -24,14 +25,14 @@ impl Segmento {
 }
 
 /// Mapa de tinta: píxeles claramente más oscuros que su entorno.
-struct Tinta {
-    ancho: usize,
-    alto: usize,
+pub(crate) struct Tinta {
+    pub(crate) ancho: usize,
+    pub(crate) alto: usize,
     datos: Vec<bool>,
 }
 
 impl Tinta {
-    fn nueva(gris: &GrayImage) -> Self {
+    pub(crate) fn nueva(gris: &GrayImage) -> Self {
         let (ancho, alto) = (gris.width() as usize, gris.height() as usize);
         let px = gris.as_raw();
         let mut suma = vec![0u32; (ancho + 1) * (alto + 1)];
@@ -58,7 +59,7 @@ impl Tinta {
         Self { ancho, alto, datos }
     }
 
-    fn en(&self, x: usize, y: usize) -> bool {
+    pub(crate) fn en(&self, x: usize, y: usize) -> bool {
         self.datos[y * self.ancho + x]
     }
 }

@@ -1,11 +1,14 @@
+use crate::formularios::{Contexto, es_texto, hay_formulario, parejas, rasgos_imagen, recuadros, tramos};
 use crate::imagen::Segmento;
 use crate::lineas::{agrupar_en_lineas, alineacion};
 use crate::tablas::{rellenar, tabla_sin_bordes, tablas_con_bordes};
 use crate::zonas::{TipoZona, Zona};
 use crate::orden::ordenar;
+use serde::{Deserialize, Serialize};
 use ce_modelo::{Alineacion, Bloque, Celda, Linea, Palabra, Rect, Tabla, TipoBloque, es_marca_lista};
 
 /// Todo lo que se sabe de una página, en puntos y ya enderezado.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EntradaPagina {
     pub ancho: f32,
     pub alto: f32,
@@ -27,6 +30,27 @@ pub struct PaginaMontada {
 /// Ninguna palabra se pierde: las que quedan fuera de todas las zonas forman
 /// sus propios bloques. Por eso también funciona sin detector de zonas.
 pub fn montar(entrada: EntradaPagina) -> PaginaMontada {
+    montar_anotando(entrada, &mut None)
+}
+
+/// Lo que se pregunta a los modelos al montar una página, para entrenarlos.
+#[derive(Debug, Default, Serialize)]
+pub struct Ejemplos {
+    pub ancho: f32,
+    pub alto: f32,
+    /// Cajas de las palabras de cada tramo.
+    pub tramos: Vec<Vec<Rect>>,
+    pub parejas: Vec<(usize, usize, Vec<f32>)>,
+    pub imagenes: Vec<(Rect, Vec<f32>)>,
+}
+
+pub fn ejemplos(entrada: EntradaPagina) -> Ejemplos {
+    let mut notas = Some(Ejemplos { ancho: entrada.ancho, alto: entrada.alto, ..Default::default() });
+    montar_anotando(entrada, &mut notas);
+    notas.unwrap_or_default()
+}
+
+fn montar_anotando(entrada: EntradaPagina, notas: &mut Option<Ejemplos>) -> PaginaMontada {
     let EntradaPagina { ancho, alto, palabras, zonas, segmentos, imagenes } = entrada;
     let zonas = depurar(zonas, imagenes, ancho, alto);
     let mut bloques = Vec::new();
@@ -35,8 +59,10 @@ pub fn montar(entrada: EntradaPagina) -> PaginaMontada {
     let mut resto = palabras;
     let mut cajas_tabla: Vec<Rect> = Vec::new();
     let segmentos: Vec<Segmento> = segmentos.into_iter().filter(|s| !es_trazo_de_letra(s, &resto)).collect();
+    let recuadros = recuadros(&segmentos);
+    let formulario = hay_formulario(&recuadros, &Rect { x: 0.0, y: 0.0, ancho, alto });
     for (caja, mut tabla) in tablas_con_bordes(&segmentos) {
-        if es_maqueta(&caja, &zonas) {
+        if es_maqueta(&caja, &zonas) || encierra_recuadros(&tabla, &recuadros) {
             continue;
         }
         let (dentro, fuera): (Vec<_>, Vec<_>) = resto.into_iter().partition(|p| caja.contiene(p.caja.centro()));
@@ -70,6 +96,22 @@ pub fn montar(entrada: EntradaPagina) -> PaginaMontada {
             z.tipo != TipoZona::Imagen || tablas < 0.3 * z.caja.area()
         })
         .collect();
+    // Un párrafo entre recuadros, o la línea de la firma, no son una imagen.
+    let letra = mediana(resto.iter().map(|p| p.caja.alto).collect()).unwrap_or(10.0);
+    let zonas: Vec<Zona> = zonas
+        .into_iter()
+        .filter(|z| {
+            let dentro: Vec<Palabra> = resto.iter().filter(|p| z.caja.contiene(p.caja.centro())).cloned().collect();
+            if z.tipo != TipoZona::Imagen || dentro.len() < 3 {
+                return true;
+            }
+            let rasgos = rasgos_imagen(z, &dentro, letra, &segmentos, &recuadros, ancho);
+            if let Some(n) = notas.as_mut() {
+                n.imagenes.push((z.caja, rasgos.to_vec()));
+            }
+            !es_texto(&rasgos)
+        })
+        .collect();
     let mut por_zona: Vec<Vec<Palabra>> = vec![Vec::new(); zonas.len()];
     let mut sueltas = Vec::new();
     for p in resto {
@@ -101,17 +143,48 @@ pub fn montar(entrada: EntradaPagina) -> PaginaMontada {
         vecina.is_none()
     });
 
-    // 3. Un bloque por zona.
+    // 3. En un formulario, los datos y las etiquetas se separan aunque estén en la misma zona.
+    if formulario {
+        let mut del_formulario = Vec::new();
+        for (i, z) in zonas.iter().enumerate() {
+            let suelta = match z.tipo {
+                TipoZona::Texto | TipoZona::Titulo | TipoZona::TituloPrincipal => true,
+                TipoZona::Tabla => hay_formulario(&recuadros, &z.caja),
+                _ => false,
+            };
+            if suelta {
+                del_formulario.extend(std::mem::take(&mut por_zona[i]).into_iter().map(|p| (p, Some(i))));
+            }
+        }
+        del_formulario.extend(std::mem::take(&mut sueltas).into_iter().map(|p| (p, None)));
+        let tramos = tramos(del_formulario, &recuadros, &segmentos);
+        let parejas = parejas(&tramos);
+        let contexto = Contexto::nuevo(&tramos, &zonas, &segmentos, ancho, &parejas);
+        if let Some(n) = notas.as_mut() {
+            n.tramos = tramos.iter().map(|t| t.palabras.iter().map(|p| p.caja).collect()).collect();
+            n.parejas = parejas.iter().map(|&(a, b)| (a, b, contexto.rasgos(a, b).to_vec())).collect();
+        }
+        for grupo in contexto.agrupar(parejas) {
+            let palabras: Vec<Palabra> = grupo.iter().flat_map(|&i| tramos[i].palabras.clone()).collect();
+            let zona = grupo.iter().filter_map(|&i| tramos[i].zona).find(|&z| zonas[z].tipo != TipoZona::Tabla);
+            match zona {
+                Some(z) => bloques.extend(bloque_de_zona(&zonas[z], palabras)),
+                None => bloques.extend(Rect::envolver(palabras.iter().map(|p| &p.caja)).map(|caja| bloque(TipoBloque::Parrafo, caja, 0.5, agrupar_en_lineas(palabras)))),
+            }
+        }
+    }
+    // 4. Un bloque por zona.
     for (zona, palabras) in zonas.iter().zip(por_zona) {
         if let Some(b) = bloque_de_zona(zona, palabras) {
             bloques.extend(separar_por_huecos(b));
         }
     }
-    // 4. Lo que no cubre ninguna zona, por geometría.
+    // 5. Lo que no cubre ninguna zona, por geometría.
     let cuerpo = altura_tipica(&bloques, &sueltas);
     bloques.extend(parrafos_sueltos(sueltas, cuerpo, alto));
 
-    let (mut bloques, columnas) = ordenar(bloques, ancho, alto);
+    let (mut bloques, columnas) =
+        if formulario { ordenar_por_filas(bloques, &recuadros, ancho, alto) } else { ordenar(bloques, ancho, alto) };
     revisar_notas(&mut bloques);
     marcar_listas(&mut bloques);
     let cuerpo_pagina = Rect::envolver(bloques.iter().filter(|b| !b.tipo.es_marginal()).map(|b| &b.caja))
@@ -120,6 +193,10 @@ pub fn montar(entrada: EntradaPagina) -> PaginaMontada {
         // Un bloque de una columna se compara con ella y uno ancho, con toda la página.
         let espacio = if columnas > 1 && b.caja.ancho < 0.55 * cuerpo_pagina.ancho { b.caja } else { cuerpo_pagina };
         b.alineacion = alineacion(&b.lineas, &espacio);
+        // Un dato y su etiqueta empiezan a la vez; el sitio que ocupan en la página no dice nada.
+        if formulario && b.lineas.len() > 1 && recuadros.iter().any(|r| b.caja.dentro_de(r) > 0.6) {
+            b.alineacion = Alineacion::Izquierda;
+        }
     }
     PaginaMontada { bloques, columnas }
 }
@@ -199,6 +276,50 @@ fn es_maqueta(caja: &Rect, zonas: &[Zona]) -> bool {
     let tabla: f32 = zonas.iter().filter(|z| z.tipo == TipoZona::Tabla).map(|z| caja.dentro_de(&z.caja)).sum();
     let otras = zonas.iter().filter(dentro).filter(|z| z.tipo != TipoZona::Tabla && z.confianza > 0.5).count();
     tabla < 0.4 && otras >= 3
+}
+
+/// Orden de lectura en el que los recuadros de una misma fila van seguidos.
+fn ordenar_por_filas(bloques: Vec<Bloque>, recuadros: &[Rect], ancho: f32, alto: f32) -> (Vec<Bloque>, u32) {
+    let mut recuadros = recuadros.to_vec();
+    recuadros.sort_by(|a, b| a.x.total_cmp(&b.x));
+    let mut filas: Vec<Rect> = Vec::new();
+    for r in recuadros {
+        let sigue = |f: &&mut Rect| (f.y - r.y).abs() < 4.0 && (f.abajo() - r.abajo()).abs() < 4.0 && r.x - f.derecha() < 40.0;
+        match filas.iter_mut().find(sigue) {
+            Some(f) => *f = f.union(&r),
+            None => filas.push(r),
+        }
+    }
+    // Cada fila se ordena como si fuera un solo bloque.
+    let mut dentro: Vec<Vec<Bloque>> = vec![Vec::new(); filas.len()];
+    let mut resto = Vec::new();
+    for b in bloques {
+        match filas.iter().position(|f| !b.tipo.es_marginal() && b.caja.dentro_de(f) > 0.6) {
+            Some(i) => dentro[i].push(b),
+            None => resto.push(b),
+        }
+    }
+    for (i, bloques) in dentro.iter_mut().enumerate() {
+        bloques.sort_by(|a, b| a.caja.x.total_cmp(&b.caja.x));
+        if let Some(caja) = Rect::envolver(bloques.iter().map(|b| &b.caja)) {
+            resto.push(Bloque { id: format!("fila {i}"), ..bloque(TipoBloque::Parrafo, caja, 1.0, Vec::new()) });
+        }
+    }
+    let (ordenados, columnas) = ordenar(resto, ancho, alto);
+    let fila = |b: &Bloque| b.id.strip_prefix("fila ").and_then(|i| i.parse::<usize>().ok());
+    let salida = ordenados.into_iter().flat_map(|b| match fila(&b) {
+        Some(i) => std::mem::take(&mut dentro[i]),
+        None => vec![b],
+    });
+    (salida.collect(), columnas)
+}
+
+/// Una celda con varios recuadros dentro es el marco de un apartado de un formulario.
+fn encierra_recuadros(tabla: &Tabla, recuadros: &[Rect]) -> bool {
+    tabla.celdas.iter().any(|c| {
+        let dentro: Vec<Rect> = recuadros.iter().filter(|r| r.dentro_de(&c.caja) > 0.95 && r.area() < 0.7 * c.caja.area()).copied().collect();
+        hay_formulario(&dentro, &c.caja)
+    })
 }
 
 /// Partes de una zona de tabla que quedan por encima y por debajo de las ya resueltas.
@@ -461,6 +582,26 @@ mod pruebas {
         assert_eq!(tipos, [TipoBloque::Titulo, TipoBloque::Parrafo, TipoBloque::Lista, TipoBloque::Pie]);
         assert_eq!(b[1].texto(), "Primera línea del texto que sigue y segunda línea del párrafo.");
         assert_eq!(b[2].texto(), "• uno\n• dos");
+    }
+
+    #[test]
+    fn un_formulario_se_lee_por_filas() {
+        let (mut segmentos, mut p) = (Vec::new(), Vec::new());
+        for (fila, textos) in [["NOMBRE:", "APELLIDO:", "EDAD:"], ["CALLE:", "PUEBLO:", "PAIS:"]].iter().enumerate() {
+            for (columna, t) in textos.iter().enumerate() {
+                let r = Rect { x: 50.0 + 150.0 * columna as f32, y: 100.0 + 40.0 * fila as f32, ancho: 140.0, alto: 28.0 };
+                for (horizontal, posicion, desde, hasta) in
+                    [(true, r.y, r.x, r.derecha()), (true, r.abajo(), r.x, r.derecha()), (false, r.x, r.y, r.abajo()), (false, r.derecha(), r.y, r.abajo())]
+                {
+                    segmentos.push(Segmento { horizontal, posicion, desde, hasta });
+                }
+                p.extend(texto(t, r.x + 3.0, r.y + 2.0, 8.0));
+            }
+        }
+        p.extend(texto("Un párrafo que ocupa todo el ancho de la página y va debajo.", 50.0, 200.0, 10.0));
+        let b = montar(EntradaPagina { segmentos, ..entrada(p, vec![]) }).bloques;
+        let textos: Vec<String> = b.iter().take(6).map(|b| b.texto()).collect();
+        assert_eq!(textos, ["NOMBRE:", "APELLIDO:", "EDAD:", "CALLE:", "PUEBLO:", "PAIS:"]);
     }
 
     #[test]
