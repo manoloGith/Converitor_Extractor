@@ -1,4 +1,4 @@
-# Generado por herramientas/entrenar_titulos.py
+# Generado por herramientas/entrenar/titulos.py
 fijo -3.1062
 tamano 1.4740
 grosor 3.5181

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Entrena la IA pequeña que repasa los títulos de las páginas escaneadas.
 
-Uso: entrenar_titulos.py CARPETA_DE_RASGOS [--guardar crates/ce-estructura/src/titulos.txt]
+Uso: titulos.py CARPETA_DE_RASGOS [--guardar crates/ce-estructura/src/titulos.txt]
 
 Los rasgos los calcula el ejemplo `estructura` de ce-nucleo con la opción `rasgos`.
 Aprende de las páginas de ajuste de `corpus/estructura.json` y de las de
@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-CORPUS = Path(__file__).parent.parent / "corpus"
+CORPUS = Path(__file__).parents[2] / "corpus"
 
 
 def dentro(p, c):
@@ -73,7 +73,7 @@ def main():
     fijo = modelo[1].intercept_[0] - (pesos * escala.mean_).sum()
     if a.guardar:
         renglones = ["fijo %.4f" % fijo] + ["%s %.4f" % (n, p) for n, p in zip(nombres, pesos)]
-        a.guardar.write_text("# Generado por herramientas/entrenar_titulos.py\n" + "\n".join(renglones) + "\n")
+        a.guardar.write_text("# Generado por herramientas/entrenar/titulos.py\n" + "\n".join(renglones) + "\n")
     print("Lo que más pesa:", ", ".join(f"{n} {c:+.1f}" for c, n in sorted(zip(modelo[1].coef_[0], nombres), key=lambda p: -abs(p[0]))[:12]))
 
 

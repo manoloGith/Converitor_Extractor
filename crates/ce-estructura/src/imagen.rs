@@ -271,7 +271,7 @@ fn en_direccion(gris: &GrayImage, tinta: &Tinta, horizontal: bool, punteadas: bo
             };
             // Las letras pegadas pueden torcer la recta: se prueba también sin inclinación.
             let contraste = |linea: &dyn Fn(f32) -> f32| contraste(gris, horizontal, (desde, hasta), linea, separacion as f32);
-            (limpia && contraste(&|_| medio).max(contraste(&recta)) > 0.9).then(|| Segmento {
+            (limpia && contraste(&|_| medio).max(contraste(&recta)) > 0.9).then_some(Segmento {
                 horizontal,
                 posicion: medio,
                 desde: desde as f32,
@@ -589,5 +589,24 @@ mod pruebas {
         let s = buscar_segmentos(&im, 200.0);
         assert_eq!(s.len(), 1, "{s:?}");
         assert!(s[0].hasta - s[0].desde > 1080.0);
+    }
+
+    #[test]
+    fn encuentra_lineas_punteadas_y_no_un_fondo_con_trama() {
+        let mut im = RgbImage::from_pixel(800, 300, Rgb([245; 3]));
+        for x in (50..700).filter(|x| x % 5 < 2) {
+            im.put_pixel(x, 100, Rgb([70; 3]));
+        }
+        let s = buscar_segmentos(&im, 200.0);
+        assert_eq!(s.len(), 1, "{s:?}");
+        assert!(s[0].horizontal && (s[0].posicion - 100.0).abs() <= 1.0 && s[0].hasta - s[0].desde > 640.0);
+
+        // Trama densa, con pocos píxeles más oscuros sin orden.
+        let mut azar = 7u32;
+        let trama = RgbImage::from_fn(800, 300, |_, _| {
+            azar = azar.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            Rgb([if (azar >> 16).is_multiple_of(3) { 130 } else { 225 }; 3])
+        });
+        assert!(buscar_segmentos(&trama, 200.0).is_empty());
     }
 }

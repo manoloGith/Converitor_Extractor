@@ -628,4 +628,60 @@ mod pruebas {
         let ps = vec![palabra("uno", 0.0, 0.0), palabra("dos", 18.0, 0.0), palabra("tres", 0.0, 12.0)];
         assert_eq!(tabla_sin_bordes(Rect::desde_bordes(0.0, 0.0, 60.0, 25.0), ps).unwrap_err().len(), 3);
     }
+
+    fn fila(textos: &[(&str, f32)], y: f32) -> Vec<Palabra> {
+        textos.iter().map(|&(t, x)| palabra(t, x, y)).collect()
+    }
+
+    #[test]
+    fn separa_los_renglones_de_una_cuenta_sin_lineas_entre_ellos() {
+        // Solo hay líneas entre columnas, bajo la cabecera y al final.
+        let mut s: Vec<Segmento> = [0.0, 20.0, 90.0].map(|y| h(y, 0.0, 300.0)).to_vec();
+        s.extend([0.0, 200.0, 300.0].map(|x| v(x, 0.0, 90.0)));
+        let (_, mut tabla) = tablas_con_bordes(&s).remove(0);
+        let mut palabras = fila(&[("Cuenta", 5.0), ("Saldo", 210.0)], 5.0);
+        for (i, (nombre, saldo)) in [("Caja", "1.200,00"), ("Bancos", "350,10"), ("Clientes", "-"), ("Total", "1.550,10")].into_iter().enumerate() {
+            palabras.extend(fila(&[(nombre, 5.0), (saldo, 210.0)], 25.0 + 16.0 * i as f32));
+        }
+        assert!(rellenar(&mut tabla, palabras).is_empty());
+        assert_eq!((tabla.filas, tabla.columnas, tabla.altos.len()), (5, 2, 5));
+        let textos: Vec<String> = tabla.celdas.iter().filter(|c| c.columna == 1).map(|c| c.lineas[0].texto()).collect();
+        assert_eq!(textos, ["Saldo", "1.200,00", "350,10", "-", "1.550,10"]);
+    }
+
+    #[test]
+    fn no_parte_una_celda_de_texto_junto_a_un_numero() {
+        let mut s: Vec<Segmento> = [0.0, 60.0, 120.0].map(|y| h(y, 0.0, 300.0)).to_vec();
+        s.extend([0.0, 200.0, 300.0].map(|x| v(x, 0.0, 120.0)));
+        let (_, mut tabla) = tablas_con_bordes(&s).remove(0);
+        let mut palabras = Vec::new();
+        for y in [5.0, 20.0, 35.0, 65.0, 80.0, 95.0] {
+            palabras.push(palabra("descripción", 5.0, y));
+        }
+        palabras.extend([palabra("12,50", 210.0, 20.0), palabra("8,00", 210.0, 80.0)]);
+        rellenar(&mut tabla, palabras);
+        assert_eq!(tabla.filas, 2);
+    }
+
+    #[test]
+    fn quita_la_columna_que_deja_un_borde_doble() {
+        let mut s: Vec<Segmento> = [0.0, 20.0, 40.0].map(|y| h(y, 0.0, 306.0)).to_vec();
+        s.extend([0.0, 100.0, 106.0, 306.0].map(|x| v(x, 0.0, 40.0)));
+        let (_, mut tabla) = tablas_con_bordes(&s).remove(0);
+        assert_eq!(tabla.columnas, 3);
+        let mut palabras = fila(&[("a", 10.0), ("b", 150.0)], 5.0);
+        palabras.extend(fila(&[("c", 10.0), ("d", 150.0)], 25.0));
+        rellenar(&mut tabla, palabras);
+        assert_eq!((tabla.columnas, tabla.celdas.len()), (2, 4));
+        assert_eq!(tabla.anchos.iter().sum::<f32>(), 306.0);
+        assert!(tabla.celdas.iter().all(|c| c.lineas.len() == 1));
+    }
+
+    #[test]
+    fn un_rasgo_de_firma_no_crea_una_columna() {
+        let mut s: Vec<Segmento> = [0.0, 50.0, 100.0].map(|y| h(y, 0.0, 300.0)).to_vec();
+        s.extend([0.0, 150.0, 300.0].map(|x| v(x, 0.0, 100.0)));
+        s.push(v(220.0, 95.0, 130.0));
+        assert_eq!(tablas_con_bordes(&s)[0].1.columnas, 2);
+    }
 }

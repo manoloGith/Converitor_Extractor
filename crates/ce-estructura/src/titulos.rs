@@ -3,7 +3,7 @@
 //! El detector de zonas mira la página de lejos y se deja títulos cortos o en
 //! negrita. Aquí se mira cada bloque de cerca: grosor y tamaño de la letra,
 //! mayúsculas, posición y lo que tiene alrededor. Es una regresión logística con
-//! los pesos de `titulos.txt`, que genera `herramientas/entrenar_titulos.py`.
+//! los pesos de `titulos.txt`, que genera `herramientas/entrenar/titulos.py`.
 
 use ce_modelo::{Bloque, Rect, TipoBloque, es_marca_lista};
 use image::RgbImage;

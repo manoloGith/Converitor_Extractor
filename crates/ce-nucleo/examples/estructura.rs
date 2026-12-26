@@ -9,7 +9,7 @@
 //! `SALIDA/modelos`: si solo cambia la geometría, repetir la medida cuesta segundos.
 //!
 //! Con `rasgos` guarda, en lugar del análisis, lo que mira la IA de los títulos en
-//! cada bloque, para entrenarla con `herramientas/entrenar_titulos.py`.
+//! cada bloque, para entrenarla con `herramientas/entrenar/titulos.py`.
 
 use ce_nucleo::estructura::{DetectorDocLayout, DetectorZonas, TipoZona, Zona, nombres_de_rasgos, rasgos_de_titulo};
 use ce_nucleo::modelo::{Linea, Rect};
