@@ -172,9 +172,9 @@ fn respeta_un_documento_que_no_pone_tildes() {
 fn no_quita_letras_de_los_extremos_ni_llamadas_a_notas() {
     assert!(pierde_un_extremo("derechosy", "derechos"));
     // Una mancha sí se lee como una «i» de más, y una letra se puede leer dos veces.
-    assert!(!pierde_un_extremo("iBonito", "Bonito") && !pierde_un_extremo("losss", "loss"));
+    assert!(!pierde_un_extremo("ibonito", "bonito") && !pierde_un_extremo("losss", "loss"));
     let p = Perfil::con_base();
-    for (texto, otra) in [("los derechosy", "derechos"), ("el MERCADO1", "MERCADO"), ("el Nº", "No")] {
+    for (texto, otra) in [("los derechosy", "derechos"), ("el MERCADO1", "MERCADO"), ("el Nº", "No"), ("la OMañana", "mañana")] {
         let mut doc = con_dudas(&format!("Este es el texto de la página sobre {texto}"), 0.6, &[(otra, -0.2)]);
         p.aplicar(&mut doc);
         assert!(doc.texto().ends_with(texto), "{texto}: {}", doc.texto());

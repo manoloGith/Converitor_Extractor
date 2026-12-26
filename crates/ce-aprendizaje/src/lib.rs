@@ -232,9 +232,10 @@ fn cifra_colada(t: &str) -> bool {
 /// Indica si `nueva` es `leida` sin su primera o su última letra, y esa letra sobra de verdad.
 ///
 /// Solo sobran las que se leen de una mancha o de una raya, y las repetidas. En los demás
-/// casos es una palabra cortada, o dos pegadas: «derechosy», «TÍTULOI».
+/// casos es una palabra cortada, o dos pegadas: «derechosy», «TÍTULOI». Las dos van en
+/// minúsculas: «OMañana» tampoco es «mañana», sino el nombre de una casilla redonda.
 fn pierde_un_extremo(leida: &str, nueva: &str) -> bool {
-    let raya = |c: char| matches!(c, 'l' | 'I' | 'i');
+    let raya = |c: char| matches!(c, 'l' | 'i');
     let mut letras = leida.chars();
     if let Some(primera) = letras.next()
         && letras.as_str() == nueva
@@ -540,7 +541,7 @@ impl Perfil {
             // «Secretaría» no pasa a «Secretaria» sin más pruebas: si ha leído una tilde y
             // así existe, está.
             let quita_tilde = entorno.lecturas.is_empty() && self.conocida(&en_minusculas) && minusculas == juez::sin_tildes(leida);
-            minusculas != en_minusculas && solo_letras(nueva) && self.conocida(&minusculas) && !quita_tilde && !pierde_un_extremo(leida, nueva)
+            minusculas != en_minusculas && solo_letras(nueva) && self.conocida(&minusculas) && !quita_tilde && !pierde_un_extremo(&en_minusculas, &minusculas)
         };
         let mut halladas: BTreeMap<String, (String, String)> = BTreeMap::new();
         let tiene_minusculas = leida.chars().any(char::is_lowercase);
