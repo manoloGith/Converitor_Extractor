@@ -151,7 +151,10 @@ fn medir_pagina(pagina: &Pagina, imagen: Option<RgbImage>) -> (PaginaVista, Vec<
         if let Some(t) = &b.tabla {
             v.fondos_celdas[i] = t.celdas.iter().map(|c| distinto(lienzo.color_de_fondo(&c.caja.ampliar(-1.5), 2))).collect();
         } else if !b.lineas.is_empty() {
-            v.fondos[i] = distinto(lienzo.color_de_fondo(&b.caja, 1));
+            // En un papel con manchas, el color que más se repite puede ser el de la letra.
+            let letra = mediana(&mut medidas[i].iter().map(|m| luz(&Rgb(m.color))).collect::<Vec<_>>());
+            let legible = |c: &Color| letra.is_none_or(|l| (luz(&Rgb(*c)) - l).abs() > 60.0);
+            v.fondos[i] = distinto(lienzo.color_de_fondo(&b.caja, 1)).filter(legible);
         }
     }
 
@@ -602,6 +605,9 @@ fn clasificar_segmentos(v: &mut PaginaVista, segmentos: Vec<Segmento>, lienzo: &
         }).collect();
     }
     let bloques = &v.pagina.bloques;
+    let hoja = (v.pagina.ancho, v.pagina.alto);
+    let escaneada = bloques.iter().flat_map(Bloque::palabras).any(|p| p.confianza < 1.0);
+    let escrito = Rect::envolver(bloques.iter().map(|b| &b.caja)).unwrap_or_default().ampliar(5.0);
     let mut reglas = Vec::new();
     let mut subrayadas = HashSet::new();
     for s in &segmentos {
@@ -632,6 +638,15 @@ fn clasificar_segmentos(v: &mut PaginaVista, segmentos: Vec<Segmento>, lienzo: &
         });
         let trazo_de_letra = !s.horizontal && !de_recuadro
             && bloques.iter().any(|b| !b.lineas.is_empty() && r.dentro_de(&b.caja) > 0.8);
+        // Sombras y dobleces del papel: en los bordes o sueltas fuera de lo escrito.
+        let al_borde = {
+            let (posicion, lado) = if s.horizontal { (s.posicion, hoja.1) } else { (s.posicion, hoja.0) };
+            posicion.min(lado - posicion) < 0.025 * lado
+        };
+        let suelta = !escrito.contiene(r.centro()) && (!s.horizontal || r.ancho < 40.0);
+        if escaneada && !de_recuadro && (al_borde || suelta) {
+            continue;
+        }
         if con_texto > 0.8 * r.ancho && s.horizontal && !de_recuadro {
             subrayadas.extend(encima.iter().map(|p| clave(&p.caja)));
         } else if trazo_de_letra {
