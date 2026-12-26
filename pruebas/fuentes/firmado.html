@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<title>Cuestionario firmado</title>
+<style>
+  body { font: 11pt Arial, "Liberation Sans", sans-serif; margin: 0 }
+  h1 { font-size: 15pt; text-align: center }
+  .fila { margin: 5mm 0 }
+  .o { display: inline-block; width: 4.2mm; height: 4.2mm; border: .35mm solid #000; border-radius: 50%; vertical-align: middle; margin: 0 1.5mm 0 8mm }
+  .o.si { background: radial-gradient(#000 0 45%, #fff 48%) }
+  .preguntas { columns: 2; margin: 8mm 0 }
+  .p { margin: 3.2mm 0; break-inside: avoid }
+  .p b { display: inline-block; width: 12mm }
+  .l { display: inline-block; box-sizing: border-box; width: 5.6mm; height: 5.6mm; line-height: 4.9mm; border: .3mm solid #000; border-radius: 50%; text-align: center; font-size: 8pt; margin-right: 6mm }
+  .l.si { background: #222; color: #222 }
+  .firmas { display: flex; justify-content: space-between; margin-top: 14mm }
+  .firmas div { width: 70mm; height: 38mm; position: relative }
+  .firmas img { position: absolute; left: 6mm; top: 6mm; width: 52mm }
+  .firmas span { position: absolute; bottom: 0; left: 0 }
+</style>
+<h1>Cuestionario de la visita al archivo municipal</h1>
+<p>Marque una sola respuesta en cada pregunta y firme al final de la hoja.</p>
+<div class="fila">Turno: <i class="o"></i>Mañana <i class="o si"></i>Tarde <i class="o"></i>Noche</div>
+<div class="preguntas" id="preguntas"></div>
+<p>Los datos de este cuestionario son inventados y solo sirven para probar el programa.</p>
+<div class="firmas">
+  <div>Firma del visitante:<img id="firma"><span>Begoña Peña Ruiz</span></div>
+  <div>Firma del responsable:<span>Íñigo Muñoz Gil</span></div>
+</div>
+<script>
+  // Las respuestas correctas están también en crates/ce-nucleo/tests/pdf_de_prueba.rs.
+  const respuestas = "CADBBDACABDC";
+  document.getElementById("preguntas").innerHTML = [...respuestas].map((r, i) =>
+    `<div class="p"><b>${String(i + 1).padStart(2, "0")}</b>${[..."ABCD"].map(l => `<i class="l${l === r ? " si" : ""}" style="font-style:normal">${l}</i>`).join("")}</div>`).join("");
+  // Garabato inventado. Va como imagen, igual que una firma escaneada y pegada.
+  const c = document.createElement("canvas");
+  [c.width, c.height] = [1040, 440];
+  const g = c.getContext("2d");
+  Object.assign(g, { strokeStyle: "#1b2f8a", lineCap: "round", lineJoin: "round" });
+  const trazo = (ancho, d) => { g.lineWidth = ancho; g.stroke(new Path2D(d)); };
+  trazo(9, "M90 330C150 60 230 20 240 90C250 170 130 210 120 215C230 190 300 220 260 300C225 365 120 350 100 320");
+  trazo(8, "M300 280C340 200 380 200 370 250C360 300 320 300 330 260C350 220 400 220 410 280C420 220 450 200 460 240C470 290 440 300 450 270C480 210 520 210 520 270C530 220 560 210 575 260C585 290 600 270 620 240");
+  trazo(8, "M620 240C660 90 700 60 690 130C680 220 640 290 670 290C710 290 720 220 750 220C780 230 740 300 780 280C830 250 850 180 950 160");
+  trazo(6, "M60 390C300 330 640 330 980 350C760 350 520 370 420 410");
+  document.getElementById("firma").src = c.toDataURL();
+</script>
+</html>

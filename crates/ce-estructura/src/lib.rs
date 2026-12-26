@@ -7,9 +7,11 @@
 pub mod imagen;
 mod controles;
 mod documento;
+pub mod firmas;
 mod lineas;
 mod montaje;
 mod orden;
+mod redondas;
 mod rejilla;
 mod tablas;
 mod titulos;
