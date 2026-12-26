@@ -136,6 +136,14 @@ fn word_con_y_sin_maqueta() {
 }
 
 #[test]
+fn los_parrafos_van_seguidos() {
+    let destino = carpeta("seguidos").join("a.docx");
+    word::exportar(&documento(), &destino, &Default::default(), &SinImagenes).unwrap();
+    let xml = parte(&destino, "word/document.xml");
+    assert!(!xml.contains("<w:txbxContent>") && !xml.contains("<w:br/>") && !xml.contains("<w:drawing>"));
+}
+
+#[test]
 fn una_pagina_enorme_se_reduce_para_word() {
     let mut doc = documento();
     doc.paginas[0].escalar(4.0);

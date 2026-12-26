@@ -35,6 +35,13 @@ enum Orden {
     Analizar(Analizar),
     /// Exporta a Word, Excel o PDF un documento ya analizado, también si has corregido su JSON
     Exportar(exportar::Exportar),
+    /// Escribe cada página en Word de todas las formas posibles, para entrenar el modelo que elige
+    #[command(hide = true)]
+    Variantes {
+        json: PathBuf,
+        pdf: PathBuf,
+        salida: PathBuf,
+    },
     /// Aprende de un JSON corregido comparándolo con el original
     Aprender {
         original: PathBuf,
@@ -125,6 +132,7 @@ fn main() -> ExitCode {
         Orden::Preparar { sistema } => preparar::preparar(&runtime, sistema),
         Orden::Analizar(a) => analizar(runtime, a),
         Orden::Exportar(e) => exportar::exportar(&runtime, e),
+        Orden::Variantes { json, pdf, salida } => exportar::variantes(&runtime, &json, &pdf, &salida),
         Orden::Aprender { original, corregido, perfil } => aprender(&original, &corregido, perfil),
         Orden::Plantilla(c) => campos::crear(runtime, c),
         Orden::Extraer(e) => campos::extraer(runtime, e),

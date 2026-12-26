@@ -62,6 +62,13 @@ pub fn exportar(runtime: &Path, e: Exportar) -> Resultado {
     escribir(runtime, &doc, &e.pdf, e.contrasena, &e.formato, &base, e.resaltar_dudas)
 }
 
+pub fn variantes(runtime: &Path, json: &Path, original: &Path, salida: &Path) -> Resultado {
+    std::fs::create_dir_all(salida)?;
+    let lector = LectorPdf::nuevo(runtime)?;
+    let imagenes = ImagenesPdf::abrir(&lector, original, None)?;
+    Ok(word::variantes(&Documento::cargar(json)?, salida, &imagenes)?)
+}
+
 /// Crea un archivo por formato: `base` más la terminación de cada uno.
 pub fn escribir(
     runtime: &Path,

@@ -27,6 +27,8 @@ pub struct Paquete {
     repetidos: HashMap<(String, bool), usize>,
     pub numeracion: Numeracion,
     dibujos: usize,
+    /// Solo se calcula cómo quedaría: no guarda las imágenes.
+    pub simulado: bool,
 }
 
 /// Dónde va un dibujo.
@@ -51,7 +53,7 @@ impl Paquete {
     /// Añade una imagen y devuelve el contenido que la dibuja.
     pub fn imagen(&mut self, recorte: &RecorteImagen, caja: &Rect, descripcion: &str, sitio: Sitio) -> String {
         let n = self.imagenes.len();
-        self.imagenes.push((format!("imagen{n}.{}", recorte.extension), recorte.datos.clone()));
+        self.imagenes.push((format!("imagen{n}.{}", recorte.extension), if self.simulado { Vec::new() } else { recorte.datos.clone() }));
         let (ancho, alto) = (emu(caja.ancho).max(1), emu(caja.alto).max(1));
         let grafico = format!(
             "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic>\
