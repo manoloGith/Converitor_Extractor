@@ -1,4 +1,4 @@
-//! Núcleo: convierte un PDF, digital o escaneado, en un [`Documento`].
+//! Núcleo: convierte un PDF, una imagen o un PostScript en un [`Documento`].
 //!
 //! ```no_run
 //! use ce_nucleo::{Config, Nucleo, Opciones};
@@ -97,7 +97,7 @@ pub struct Opciones {
     /// Páginas que se analizan, empezando en 1. Vacío: todas.
     pub paginas: Vec<u32>,
     pub contrasena: Option<String>,
-    /// Lee la imagen aunque el PDF ya tenga texto.
+    /// Lee la imagen aunque el documento ya tenga texto.
     pub forzar_ocr: bool,
     /// Carpeta donde se guardan los recortes de las imágenes.
     pub carpeta_imagenes: Option<PathBuf>,
@@ -190,7 +190,7 @@ impl Nucleo {
         self.analizar_con_avance(ruta, opciones, |_, _| true)
     }
 
-    /// Analiza el PDF y llama a `avance(hechas, total)` tras cada página.
+    /// Analiza un PDF, una imagen o un PostScript y llama a `avance(hechas, total)` tras cada página.
     ///
     /// Si `avance` devuelve `false`, se cancela. Una página defectuosa no
     /// detiene el resto: queda vacía y con el motivo en `error`.

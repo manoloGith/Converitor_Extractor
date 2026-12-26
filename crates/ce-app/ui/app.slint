@@ -98,7 +98,7 @@ export component Ventana inherits Window {
     MenuBar {
         Menu {
             title: "Archivo";
-            MenuItem { title: "Abrir PDF o proyecto…"; shortcut: @keys(Control + O); enabled: root.libre && !Programa.ocupado; activated => { Programa.abrir(); } }
+            MenuItem { title: "Abrir documento o proyecto…"; shortcut: @keys(Control + O); enabled: root.libre && !Programa.ocupado; activated => { Programa.abrir(); } }
             MenuItem { title: "Guardar proyecto"; shortcut: @keys(Control + S); enabled: root.libre && Programa.algo-reconocido; activated => { Programa.guardar(); } }
             MenuItem { title: "Guardar proyecto como…"; enabled: root.libre && Programa.algo-reconocido; activated => { Programa.guardar-como(); } }
             MenuSeparator { }
@@ -196,11 +196,11 @@ export component Ventana inherits Window {
                         VerticalLayout {
                             alignment: center;
                             spacing: 14px;
-                            Text { text: "Abre un PDF o arrástralo hasta aquí"; font-size: 20px; horizontal-alignment: center; color: Palette.foreground; }
+                            Text { text: "Abre un PDF, una imagen o un PostScript, o arrástralo hasta aquí"; font-size: 20px; horizontal-alignment: center; color: Palette.foreground; }
                             HorizontalLayout {
                                 alignment: center;
                                 spacing: 10px;
-                                Button { text: "Abrir PDF…"; primary: true; clicked => { Programa.abrir(); } }
+                                Button { text: "Abrir documento…"; primary: true; clicked => { Programa.abrir(); } }
                                 Button { text: "Convertir una carpeta…"; clicked => { Programa.abrir-lote(); } }
                             }
                         }
