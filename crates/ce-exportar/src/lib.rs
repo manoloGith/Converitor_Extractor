@@ -28,8 +28,6 @@ pub mod word;
 
 pub use imagenes::{ErrorImagen, Imagenes, ImagenesPdf, SinImagenes};
 
-/// Por debajo de esta confianza, una palabra se resalta si se pide.
-pub(crate) const CONFIANZA_DUDOSA: f32 = 0.8;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ErrorExportar {

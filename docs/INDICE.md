@@ -32,8 +32,19 @@ pasos siguientes solo leen ese documento.
    lectura. En las páginas escaneadas, una IA pequeña busca los títulos que se
    le han pasado al modelo, por el grosor, el tamaño y el sitio de la letra.
 5. **Corregir y aprender** (`ce-aprendizaje`). Una IA pequeña corrige lecturas
-   dudosas y aprende de cada corrección.
+   dudosas y aprende de cada corrección. Señala lo que conviene repasar: cada
+   palabra vale lo que su letra menos segura, y menos si no la conoce.
 6. **Guardar** (`ce-modelo`). Un formato JSON propio, con versión.
+
+Palabras dudosas, revisando a mano unas 1.000 de la primera página de 149 PDF:
+
+| Documentos | Errores que quedan señalados | Texto que hay que repasar |
+| --- | --- | --- |
+| 89 reales, usados para ajustar | 87 % (antes, 56 %) | 5 % (antes, 2 %) |
+| 60 reales, no usados para ajustar | 67 % (antes, 26 %) | 3 % (antes, 0,4 %) |
+
+Lo que se escapa son sobre todo confusiones de una letra que el OCR lee convencido:
+«l» por «I», o «136» por «I36».
 
 El PostScript lo interpreta `stet`, escrito en Rust y con licencia MIT. Se descartó
 Ghostscript porque su licencia, AGPL, condicionaría cómo se reparte el programa. Un

@@ -21,8 +21,6 @@ pub use tablas::{CambioTabla, cambiar_tabla};
 pub use texto::{escribir, texto_editable};
 
 const MAX_DESHACER: usize = 100;
-/// Por debajo de esta confianza conviene que una persona mire la palabra.
-pub const DUDOSA: f32 = 0.85;
 
 /// Documento en corrección. Se puede guardar para seguir otro día.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -44,11 +42,6 @@ pub struct Sitio {
     pub celda: Option<usize>,
     pub linea: usize,
     pub palabra: usize,
-}
-
-/// Indica si conviene revisar una palabra: el OCR no estaba seguro o la cambió la IA.
-pub fn es_dudosa(p: &Palabra) -> bool {
-    p.confianza < DUDOSA || (p.texto_ocr.is_some() && p.confianza < 1.0)
 }
 
 /// Tipos que contienen texto corrido y se pueden intercambiar sin volver a leer.
@@ -296,7 +289,7 @@ impl Editor {
                 let celdas = b.tabla.iter().flat_map(|t| t.celdas.iter().enumerate());
                 let de_celda = celdas.flat_map(|(c, celda)| celda.lineas.iter().enumerate().map(move |(i, l)| (Some(c), i, l)));
                 for (celda, linea, l) in sueltas.chain(de_celda) {
-                    for (palabra, _) in l.palabras.iter().enumerate().filter(|(_, w)| es_dudosa(w)) {
+                    for (palabra, _) in l.palabras.iter().enumerate().filter(|(_, w)| w.es_dudosa()) {
                         salida.push(Sitio { pagina: p.numero, bloque: b.id.clone(), celda, linea, palabra });
                     }
                 }
